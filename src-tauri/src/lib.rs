@@ -77,6 +77,78 @@ async fn get_listening_statistics(
 }
 
 #[tauri::command]
+async fn get_top_tracks(
+    database: tauri::State<'_, sqlx::SqlitePool>,
+    profile_id: String,
+    start_inclusive: String,
+    end_exclusive: String,
+    limit: Option<i64>,
+) -> Result<Vec<database::RankedMedia>, String> {
+    database::top_tracks(
+        &database,
+        &profile_id,
+        &start_inclusive,
+        &end_exclusive,
+        limit.unwrap_or(10),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn get_period_totals(
+    database: tauri::State<'_, sqlx::SqlitePool>,
+    profile_id: String,
+    start_inclusive: String,
+    end_exclusive: String,
+    granularity: String,
+) -> Result<Vec<database::PeriodTotal>, String> {
+    database::period_totals(
+        &database,
+        &profile_id,
+        &start_inclusive,
+        &end_exclusive,
+        &granularity,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn get_top_artists(
+    database: tauri::State<'_, sqlx::SqlitePool>,
+    profile_id: String,
+    start_inclusive: String,
+    end_exclusive: String,
+    limit: Option<i64>,
+) -> Result<Vec<database::RankedMedia>, String> {
+    database::top_artists(
+        &database,
+        &profile_id,
+        &start_inclusive,
+        &end_exclusive,
+        limit.unwrap_or(10),
+    )
+    .await
+}
+
+#[tauri::command]
+async fn get_top_albums(
+    database: tauri::State<'_, sqlx::SqlitePool>,
+    profile_id: String,
+    start_inclusive: String,
+    end_exclusive: String,
+    limit: Option<i64>,
+) -> Result<Vec<database::RankedMedia>, String> {
+    database::top_albums(
+        &database,
+        &profile_id,
+        &start_inclusive,
+        &end_exclusive,
+        limit.unwrap_or(10),
+    )
+    .await
+}
+
+#[tauri::command]
 fn cancel_history_import(task_id: String) {
     CANCELLED_IMPORTS
         .get_or_init(|| Mutex::new(HashSet::new()))
@@ -122,7 +194,11 @@ pub fn run() {
             desktop_runtime,
             import_history_file,
             cancel_history_import,
-            get_listening_statistics
+            get_listening_statistics,
+            get_top_tracks,
+            get_period_totals,
+            get_top_artists,
+            get_top_albums
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
