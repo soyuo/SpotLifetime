@@ -28,20 +28,159 @@ pub async fn connect(path: &std::path::Path) -> Result<SqlitePool, sqlx::Error> 
         .create_if_missing(true)
         .foreign_keys(true)
         .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal);
-    let pool = SqlitePoolOptions::new().max_connections(5).connect_with(options).await?;
+    let pool = SqlitePoolOptions::new()
+        .max_connections(5)
+        .connect_with(options)
+        .await?;
     migrate(&pool).await?;
     Ok(pool)
+}
+
+pub async fn import_history(
+    pool: &SqlitePool,
+    profile_id: &str,
+    filename: &str,
+    bytes: &[u8],
+) -> Result<ImportSummary, String> {
+    import_history_cancellable(pool, profile_id, filename, bytes, || false).await
+}
+
+pub async fn import_history_cancellable(
+    pool: &SqlitePool,
+    profile_id: &str,
+    filename: &str,
+    bytes: &[u8],
+    mut is_cancelled: impl FnMut() -> bool,
+) -> Result<ImportSummary, String> {
+    use crate::history::{HistorySchema, parse_history_report};
+    use sha2::{Digest, Sha256};
+    let content = std::str::from_utf8(bytes).map_err(|_| "File is not UTF-8".to_owned())?;
+    let (schema, records, row_errors) =
+        parse_history_report(content).map_err(|e| format!("Invalid history JSON: {e:?}"))?;
+    let hash = format!("{:x}", Sha256::digest(bytes));
+    let source = match schema {
+        HistorySchema::Extended => "SPOTIFY_EXTENDED_EXPORT",
+        HistorySchema::Standard => "SPOTIFY_BASIC_EXPORT",
+    };
+    let import_id = uuid::Uuid::new_v4().to_string();
+    let file_id = uuid::Uuid::new_v4().to_string();
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    if sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM profiles WHERE id=?")
+        .bind(profile_id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?
+        == 0
+    {
+        return Err("Profile does not exist".to_owned());
+    }
+    if sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM import_files f JOIN imports i ON i.id=f.import_id WHERE i.profile_id=? AND f.sha256=? AND f.status='COMPLETED'").bind(profile_id).bind(&hash).fetch_one(&mut *tx).await.map_err(|e| e.to_string())? > 0 {
+        tx.rollback().await.map_err(|e| e.to_string())?;
+        return Ok(ImportSummary { import_id, file_id, schema: schema.as_str().to_owned(), total: records.len() as i64 + row_errors.len() as i64, inserted: 0, errors: row_errors.len() as i64, skipped: true });
+    }
+    sqlx::query("INSERT INTO imports(id,profile_id,source,status) VALUES(?,?,?,'PROCESSING')")
+        .bind(&import_id)
+        .bind(profile_id)
+        .bind(source)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+    sqlx::query("INSERT INTO import_files(id,import_id,filename,sha256,file_size,detected_schema,status) VALUES(?,?,?,?,?,?,'COMPLETED')")
+        .bind(&file_id).bind(&import_id).bind(filename).bind(&hash).bind(bytes.len() as i64).bind(schema.as_str()).execute(&mut *tx).await.map_err(|e| e.to_string())?;
+    for (i, record) in records.iter().enumerate() {
+        if is_cancelled() {
+            return Err("Import cancelled".to_owned());
+        }
+        let identity = record
+            .media_uri
+            .clone()
+            .unwrap_or_else(|| format!("unknown:{}", record.title.as_deref().unwrap_or("")));
+        sqlx::query(
+            "INSERT OR IGNORE INTO media_items(identity_key,media_type,title) VALUES(?, ?, ?)",
+        )
+        .bind(&identity)
+        .bind(if record.media_uri.is_some() {
+            "MUSIC"
+        } else {
+            "UNKNOWN"
+        })
+        .bind(record.title.as_deref().unwrap_or("Unknown media"))
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+        let media_id: i64 = sqlx::query_scalar("SELECT id FROM media_items WHERE identity_key=?")
+            .bind(&identity)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+        let ended = record
+            .ended_at
+            .format(&time::format_description::well_known::Rfc3339)
+            .map_err(|e| e.to_string())?;
+        let fingerprint = format!("{}:{}:{}:{}", ended, record.ms_played, identity, i);
+        let result = sqlx::query("INSERT INTO streams(profile_id,media_id,ended_at,ms_played,platform,shuffle,skipped,offline,source,status,fingerprint) VALUES(?,?,?,?,?,?,?,?,?,'CONFIRMED',?)")
+            .bind(profile_id).bind(media_id).bind(ended).bind(record.ms_played).bind(&record.platform).bind(record.shuffle).bind(record.skipped).bind(record.offline).bind(source).bind(fingerprint).execute(&mut *tx).await.map_err(|e| e.to_string())?;
+        sqlx::query(
+            "INSERT INTO stream_imports(stream_id,import_file_id,occurrence_index) VALUES(?,?,?)",
+        )
+        .bind(result.last_insert_rowid())
+        .bind(&file_id)
+        .bind(i as i64)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+    }
+    let count = records.len() as i64 + row_errors.len() as i64;
+    let error_count = row_errors.len() as i64;
+    sqlx::query("UPDATE imports SET completed_at=CURRENT_TIMESTAMP,total_count=?,inserted_count=?,error_count=?,status=? WHERE id=?").bind(count).bind(records.len() as i64).bind(error_count).bind(if error_count == 0 { "COMPLETED" } else { "PARTIALLY_COMPLETED" }).bind(&import_id).execute(&mut *tx).await.map_err(|e| e.to_string())?;
+    for (row_number, error) in &row_errors {
+        sqlx::query("INSERT INTO import_errors(import_id,import_file_id,row_number,error_code,message) VALUES(?,?,?,?,?)")
+            .bind(&import_id).bind(&file_id).bind(*row_number as i64).bind(format!("{error:?}")).bind(format!("Invalid history row: {error:?}"))
+            .execute(&mut *tx).await.map_err(|e| e.to_string())?;
+    }
+    sqlx::query("UPDATE import_files SET processed_count=? WHERE id=?")
+        .bind(count)
+        .bind(&file_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+    tx.commit().await.map_err(|e| e.to_string())?;
+    Ok(ImportSummary {
+        import_id,
+        file_id,
+        schema: schema.as_str().to_owned(),
+        total: count,
+        inserted: records.len() as i64,
+        errors: error_count,
+        skipped: false,
+    })
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportSummary {
+    pub import_id: String,
+    pub file_id: String,
+    pub schema: String,
+    pub total: i64,
+    pub inserted: i64,
+    pub errors: i64,
+    pub skipped: bool,
 }
 
 async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
     sqlx::query("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
         .execute(&mut *tx).await?;
-    let current: Option<i64> = sqlx::query_scalar("SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1")
-        .fetch_optional(&mut *tx).await?;
+    let current: Option<i64> =
+        sqlx::query_scalar("SELECT version FROM schema_migrations ORDER BY version DESC LIMIT 1")
+            .fetch_optional(&mut *tx)
+            .await?;
     if current.unwrap_or(0) < 1 {
         sqlx::raw_sql(INITIAL_SCHEMA).execute(&mut *tx).await?;
-        sqlx::query("INSERT INTO schema_migrations(version) VALUES (1)").execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO schema_migrations(version) VALUES (1)")
+            .execute(&mut *tx)
+            .await?;
     }
     tx.commit().await
 }
@@ -67,11 +206,15 @@ mod tests {
         migrate(&pool).await.unwrap();
         migrate(&pool).await.unwrap();
         let version: i64 = sqlx::query_scalar("SELECT MAX(version) FROM schema_migrations")
-            .fetch_one(&pool).await.unwrap();
+            .fetch_one(&pool)
+            .await
+            .unwrap();
         assert_eq!(version, 1);
 
         let profile = sqlx::query("INSERT INTO profiles(id,name) VALUES ('p1','Local')")
-            .execute(&pool).await.unwrap();
+            .execute(&pool)
+            .await
+            .unwrap();
         assert_eq!(profile.rows_affected(), 1);
         let invalid_stream = sqlx::query("INSERT INTO streams(profile_id,media_id,ended_at,ms_played,source,status,fingerprint) VALUES ('missing',999,'2025-01-01T00:00:00Z',-1,'SPOTIFY_BASIC_EXPORT','CONFIRMED','x')")
             .execute(&pool).await;
@@ -81,19 +224,121 @@ mod tests {
     #[tokio::test]
     async fn failed_migration_rolls_back_schema_and_version() {
         let pool = memory_db().await;
-        let invalid_schema = "CREATE TABLE temporary_table(id INTEGER); INSERT INTO absent_table VALUES (1);";
+        let invalid_schema =
+            "CREATE TABLE temporary_table(id INTEGER); INSERT INTO absent_table VALUES (1);";
         let result = async {
             let mut tx = pool.begin().await?;
             sqlx::raw_sql(invalid_schema).execute(&mut *tx).await?;
-            sqlx::query("INSERT INTO schema_migrations(version) VALUES (1)").execute(&mut *tx).await?;
+            sqlx::query("INSERT INTO schema_migrations(version) VALUES (1)")
+                .execute(&mut *tx)
+                .await?;
             tx.commit().await
-        }.await;
+        }
+        .await;
         assert!(result.is_err());
-        let exists: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='temporary_table'")
-            .fetch_one(&pool).await.unwrap();
+        let exists: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='temporary_table'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
         assert_eq!(exists, 0);
         let versions: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM schema_migrations")
-            .fetch_one(&pool).await.unwrap();
+            .fetch_one(&pool)
+            .await
+            .unwrap();
         assert_eq!(versions, 0);
+    }
+
+    #[tokio::test]
+    async fn import_is_atomic_persistent_and_rejects_invalid_json() {
+        let pool = memory_db().await;
+        migrate(&pool).await.unwrap();
+        sqlx::query("INSERT INTO profiles(id,name) VALUES('p','Local')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let invalid = import_history(&pool, "p", "bad.json", b"not json").await;
+        assert!(invalid.is_err());
+        assert!(
+            import_history(&pool, "missing", "history.json", br#"[]"#)
+                .await
+                .is_err()
+        );
+        let imports: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM imports")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(imports, 0);
+        let bytes = br#"[{"ts":"2024-01-02T03:04:05Z","ms_played":1200,"spotify_track_uri":"spotify:track:one","master_metadata_track_name":"Song"}]"#;
+        let summary = import_history(&pool, "p", "history.json", bytes)
+            .await
+            .unwrap();
+        assert_eq!(summary.inserted, 1);
+        let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM streams s JOIN stream_imports si ON si.stream_id=s.id WHERE si.import_file_id=?").bind(summary.file_id).fetch_one(&pool).await.unwrap();
+        assert_eq!(rows, 1);
+        let repeated = import_history(&pool, "p", "history-copy.json", bytes)
+            .await
+            .unwrap();
+        assert_eq!(repeated.inserted, 0);
+        assert!(repeated.skipped);
+        let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM streams")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(rows, 1);
+    }
+
+    #[tokio::test]
+    async fn stream_write_failure_rolls_back_import_and_file_metadata() {
+        let pool = memory_db().await;
+        migrate(&pool).await.unwrap();
+        sqlx::query("INSERT INTO profiles(id,name) VALUES('p','Local')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("CREATE TRIGGER reject_stream BEFORE INSERT ON streams BEGIN SELECT RAISE(ABORT,'injected failure'); END")
+            .execute(&pool).await.unwrap();
+        let json = br#"[{"ts":"2024-01-02T03:04:05Z","ms_played":1200,"spotify_track_uri":"spotify:track:one","master_metadata_track_name":"Song"}]"#;
+        assert!(
+            import_history(&pool, "p", "history.json", json)
+                .await
+                .is_err()
+        );
+        let imports: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM imports")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let files: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM import_files")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let streams: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM streams")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!((imports, files, streams), (0, 0, 0));
+    }
+
+    #[tokio::test]
+    async fn cancellation_rolls_back_import_transaction() {
+        let pool = memory_db().await;
+        migrate(&pool).await.unwrap();
+        sqlx::query("INSERT INTO profiles(id,name) VALUES('p','Local')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let json = br#"[{"ts":"2024-01-02T03:04:05Z","ms_played":10},{"ts":"2024-01-02T03:05:05Z","ms_played":20}]"#;
+        let result = import_history_cancellable(&pool, "p", "history.json", json, || true).await;
+        assert_eq!(result.err().as_deref(), Some("Import cancelled"));
+        let imports: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM imports")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let streams: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM streams")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!((imports, streams), (0, 0));
     }
 }

@@ -3874,6 +3874,7 @@ version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "sqlx 0.8.6",
  "tauri",
  "tauri-build",
@@ -3881,6 +3882,7 @@ dependencies = [
  "tauri-plugin-sql",
  "time",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
