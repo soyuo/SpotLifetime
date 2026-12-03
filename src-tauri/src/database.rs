@@ -271,6 +271,77 @@ pub struct LibraryItem {
     pub listening_ms: i64,
 }
 
+#[derive(Debug, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct HistoryEntry {
+    pub stream_id: i64,
+    pub ended_at: String,
+    pub title: String,
+    pub artist: Option<String>,
+    pub ms_played: i64,
+    pub platform: Option<String>,
+    pub skipped: Option<bool>,
+}
+
+pub async fn history_page(
+    pool: &SqlitePool,
+    profile_id: &str,
+    search: &str,
+    platform: Option<&str>,
+    start_inclusive: Option<&str>,
+    end_exclusive: Option<&str>,
+    newest_first: bool,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<HistoryEntry>, String> {
+    let order = if newest_first { "DESC" } else { "ASC" };
+    let sql = format!(
+        "SELECT s.id,s.ended_at,m.title,a.name,s.ms_played,s.platform,s.skipped FROM streams s JOIN media_items m ON m.id=s.media_id LEFT JOIN media_artists ma ON ma.media_id=m.id AND ma.is_primary=1 LEFT JOIN artists a ON a.id=ma.artist_id WHERE s.profile_id=? AND s.status IN ('CONFIRMED','ESTIMATED','RECONCILED') AND m.media_type='MUSIC' AND (?='' OR m.title LIKE ? OR COALESCE(a.name,'') LIKE ?) AND (? IS NULL OR s.platform=?) AND (? IS NULL OR s.ended_at>=?) AND (? IS NULL OR s.ended_at<?) ORDER BY s.ended_at {order},s.id {order} LIMIT ? OFFSET ?"
+    );
+    sqlx::query_as::<
+        _,
+        (
+            i64,
+            String,
+            String,
+            Option<String>,
+            i64,
+            Option<String>,
+            Option<bool>,
+        ),
+    >(&sql)
+    .bind(profile_id)
+    .bind(search)
+    .bind(format!("%{search}%"))
+    .bind(format!("%{search}%"))
+    .bind(platform)
+    .bind(platform)
+    .bind(start_inclusive)
+    .bind(start_inclusive)
+    .bind(end_exclusive)
+    .bind(end_exclusive)
+    .bind(limit.clamp(1, 100))
+    .bind(offset.max(0))
+    .fetch_all(pool)
+    .await
+    .map(|rows| {
+        rows.into_iter()
+            .map(
+                |(stream_id, ended_at, title, artist, ms_played, platform, skipped)| HistoryEntry {
+                    stream_id,
+                    ended_at,
+                    title,
+                    artist,
+                    ms_played,
+                    platform,
+                    skipped,
+                },
+            )
+            .collect()
+    })
+    .map_err(|error| error.to_string())
+}
+
 pub async fn search_library(
     pool: &SqlitePool,
     profile_id: &str,
@@ -708,6 +779,46 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn history_page_applies_profile_search_platform_dates_and_order() {
+        let pool = memory_db().await;
+        migrate(&pool).await.unwrap();
+        sqlx::query("INSERT INTO profiles(id,name) VALUES('p','Local'),('other','Other')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        import_history(&pool, "p", "history.json", br#"[{"ts":"2024-01-02T03:04:05Z","ms_played":10000,"platform":"Android","spotify_track_uri":"spotify:track:a","master_metadata_track_name":"Amber"},{"ts":"2024-02-02T03:04:05Z","ms_played":20000,"platform":"Web Player","spotify_track_uri":"spotify:track:b","master_metadata_track_name":"Blue"}]"#).await.unwrap();
+        import_history(&pool, "other", "other.json", br#"[{"ts":"2024-02-02T03:04:05Z","ms_played":30000,"platform":"Android","spotify_track_uri":"spotify:track:c","master_metadata_track_name":"Amber"}]"#).await.unwrap();
+        let rows = history_page(
+            &pool,
+            "p",
+            "",
+            Some("Android"),
+            Some("2024-01-01T00:00:00Z"),
+            Some("2024-02-01T00:00:00Z"),
+            true,
+            100,
+            0,
+        )
+        .await
+        .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            (rows[0].title.as_str(), rows[0].platform.as_deref()),
+            ("Amber", Some("Android"))
+        );
+        assert!(
+            history_page(&pool, "p", "missing", None, None, None, true, 100, 0)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let newest = history_page(&pool, "p", "", None, None, None, true, 1, 0)
+            .await
+            .unwrap();
+        assert_eq!(newest[0].title, "Blue");
     }
 
     #[tokio::test]

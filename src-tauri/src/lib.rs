@@ -224,6 +224,32 @@ async fn search_library(
 }
 
 #[tauri::command]
+async fn get_history_page(
+    database: tauri::State<'_, sqlx::SqlitePool>,
+    profile_id: String,
+    search: String,
+    platform: Option<String>,
+    start_inclusive: Option<String>,
+    end_exclusive: Option<String>,
+    newest_first: bool,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<database::HistoryEntry>, String> {
+    database::history_page(
+        &database,
+        &profile_id,
+        &search,
+        platform.as_deref(),
+        start_inclusive.as_deref(),
+        end_exclusive.as_deref(),
+        newest_first,
+        limit,
+        offset,
+    )
+    .await
+}
+
+#[tauri::command]
 fn cancel_history_import(task_id: String) {
     CANCELLED_IMPORTS
         .get_or_init(|| Mutex::new(HashSet::new()))
@@ -276,7 +302,8 @@ pub fn run() {
             get_period_totals,
             get_top_artists,
             get_top_albums
-            ,search_library
+            ,search_library,
+            get_history_page
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
