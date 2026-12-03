@@ -1,3 +1,4 @@
+mod history;
 use tauri::Manager;
 
 mod database;
