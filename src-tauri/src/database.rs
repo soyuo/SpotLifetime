@@ -245,6 +245,99 @@ pub struct ListeningStatistics {
     pub unique_albums: i64,
 }
 
+#[derive(Debug, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RankedMedia {
+    pub media_id: i64,
+    pub title: String,
+    pub plays: i64,
+    pub listening_ms: i64,
+}
+
+#[derive(Debug, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PeriodTotal {
+    pub period: String,
+    pub plays: i64,
+    pub listening_ms: i64,
+}
+
+pub async fn period_totals(
+    pool: &SqlitePool,
+    profile_id: &str,
+    start_inclusive: &str,
+    end_exclusive: &str,
+    granularity: &str,
+) -> Result<Vec<PeriodTotal>, String> {
+    let format = match granularity {
+        "day" => "%Y-%m-%d",
+        "month" => "%Y-%m",
+        "year" => "%Y",
+        _ => return Err("Unsupported period granularity".to_owned()),
+    };
+    let sql = format!(
+        "SELECT strftime('{format}',s.ended_at),COUNT(*),SUM(s.ms_played) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status='CONFIRMED' AND m.media_type='MUSIC' AND s.ended_at>=? AND s.ended_at<? GROUP BY 1 ORDER BY 1"
+    );
+    sqlx::query_as::<_, (String, i64, i64)>(&sql)
+        .bind(profile_id)
+        .bind(start_inclusive)
+        .bind(end_exclusive)
+        .fetch_all(pool)
+        .await
+        .map(|rows| {
+            rows.into_iter()
+                .map(|(period, plays, listening_ms)| PeriodTotal {
+                    period,
+                    plays,
+                    listening_ms,
+                })
+                .collect()
+        })
+        .map_err(|e| e.to_string())
+}
+
+pub async fn top_artists(
+    pool: &SqlitePool,
+    profile_id: &str,
+    start: &str,
+    end: &str,
+    limit: i64,
+) -> Result<Vec<RankedMedia>, String> {
+    sqlx::query_as::<_, (i64,String,i64,i64)>("SELECT a.id,a.name,COUNT(*),SUM(s.ms_played) FROM streams s JOIN media_items m ON m.id=s.media_id JOIN media_artists ma ON ma.media_id=m.id JOIN artists a ON a.id=ma.artist_id WHERE s.profile_id=? AND s.status='CONFIRMED' AND m.media_type='MUSIC' AND s.ended_at>=? AND s.ended_at<? GROUP BY a.id,a.name ORDER BY SUM(s.ms_played) DESC,COUNT(*) DESC,a.name COLLATE NOCASE,a.id LIMIT ?")
+        .bind(profile_id).bind(start).bind(end).bind(limit.max(0)).fetch_all(pool).await.map(|rows| rows.into_iter().map(|(media_id,title,plays,listening_ms)| RankedMedia{media_id,title,plays,listening_ms}).collect()).map_err(|e|e.to_string())
+}
+
+pub async fn top_albums(
+    pool: &SqlitePool,
+    profile_id: &str,
+    start: &str,
+    end: &str,
+    limit: i64,
+) -> Result<Vec<RankedMedia>, String> {
+    sqlx::query_as::<_, (i64,String,i64,i64)>("SELECT a.id,a.name,COUNT(*),SUM(s.ms_played) FROM streams s JOIN media_items m ON m.id=s.media_id JOIN albums a ON a.id=m.album_id WHERE s.profile_id=? AND s.status='CONFIRMED' AND m.media_type='MUSIC' AND s.ended_at>=? AND s.ended_at<? GROUP BY a.id,a.name ORDER BY SUM(s.ms_played) DESC,COUNT(*) DESC,a.name COLLATE NOCASE,a.id LIMIT ?")
+        .bind(profile_id).bind(start).bind(end).bind(limit.max(0)).fetch_all(pool).await.map(|rows| rows.into_iter().map(|(media_id,title,plays,listening_ms)| RankedMedia{media_id,title,plays,listening_ms}).collect()).map_err(|e|e.to_string())
+}
+
+pub async fn top_tracks(
+    pool: &SqlitePool,
+    profile_id: &str,
+    start_inclusive: &str,
+    end_exclusive: &str,
+    limit: i64,
+) -> Result<Vec<RankedMedia>, String> {
+    sqlx::query_as::<_, (i64, String, i64, i64)>(
+        "SELECT m.id,m.title,COUNT(*),SUM(s.ms_played) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status='CONFIRMED' AND m.media_type='MUSIC' AND s.ended_at>=? AND s.ended_at<? GROUP BY m.id,m.title ORDER BY SUM(s.ms_played) DESC,COUNT(*) DESC,m.title COLLATE NOCASE,m.id LIMIT ?",
+    )
+    .bind(profile_id)
+    .bind(start_inclusive)
+    .bind(end_exclusive)
+    .bind(limit.max(0))
+    .fetch_all(pool)
+    .await
+    .map(|rows| rows.into_iter().map(|(media_id,title,plays,listening_ms)| RankedMedia { media_id,title,plays,listening_ms }).collect())
+    .map_err(|e| e.to_string())
+}
+
 pub async fn listening_statistics(
     pool: &SqlitePool,
     profile_id: &str,
@@ -485,6 +578,111 @@ mod tests {
         import_history(&pool, "p", "repeat.json", br#"[{"ts":"2024-01-02T03:04:05Z","ms_played":40000,"spotify_track_uri":"spotify:track:one","master_metadata_album_artist_name":"Artist","master_metadata_album_album_name":"Album"}]"#).await.unwrap();
         let stats = listening_statistics(&pool, "p", 30_000).await.unwrap();
         assert_eq!((stats.unique_artists, stats.unique_albums), (1, 1));
+    }
+
+    #[tokio::test]
+    async fn top_tracks_respects_profile_period_and_stable_ranking() {
+        let pool = memory_db().await;
+        migrate(&pool).await.unwrap();
+        sqlx::query("INSERT INTO profiles(id,name) VALUES('p','Local'),('other','Other')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        import_history(&pool, "p", "plays.json", br#"[{"ts":"2024-01-02T03:04:05Z","ms_played":30000,"spotify_track_uri":"spotify:track:a","master_metadata_track_name":"A"},{"ts":"2024-01-03T03:04:05Z","ms_played":20000,"spotify_track_uri":"spotify:track:b","master_metadata_track_name":"B"}]"#).await.unwrap();
+        import_history(&pool, "other", "other.json", br#"[{"ts":"2024-01-02T03:04:05Z","ms_played":90000,"spotify_track_uri":"spotify:track:c","master_metadata_track_name":"C"}]"#).await.unwrap();
+        let ranked = top_tracks(
+            &pool,
+            "p",
+            "2024-01-02T00:00:00Z",
+            "2024-01-03T00:00:00Z",
+            10,
+        )
+        .await
+        .unwrap();
+        assert_eq!(ranked.len(), 1);
+        assert_eq!(
+            (
+                ranked[0].title.as_str(),
+                ranked[0].plays,
+                ranked[0].listening_ms
+            ),
+            ("A", 1, 30_000)
+        );
+    }
+
+    #[tokio::test]
+    async fn period_and_catalog_rankings_aggregate_confirmed_music() {
+        let pool = memory_db().await;
+        migrate(&pool).await.unwrap();
+        sqlx::query("INSERT INTO profiles(id,name) VALUES('p','Local')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        import_history(&pool, "p", "rankings.json", br#"[{"ts":"2024-01-02T03:04:05Z","ms_played":30000,"spotify_track_uri":"spotify:track:a","master_metadata_track_name":"A","master_metadata_album_artist_name":"Artist","master_metadata_album_album_name":"Album"},{"ts":"2024-01-02T04:04:05Z","ms_played":20000,"spotify_track_uri":"spotify:track:b","master_metadata_track_name":"B","master_metadata_album_artist_name":"Artist","master_metadata_album_album_name":"Album"}]"#).await.unwrap();
+        let period = period_totals(
+            &pool,
+            "p",
+            "2024-01-01T00:00:00Z",
+            "2024-02-01T00:00:00Z",
+            "day",
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            period,
+            vec![PeriodTotal {
+                period: "2024-01-02".into(),
+                plays: 2,
+                listening_ms: 50_000
+            }]
+        );
+        let artists = top_artists(
+            &pool,
+            "p",
+            "2024-01-01T00:00:00Z",
+            "2024-02-01T00:00:00Z",
+            10,
+        )
+        .await
+        .unwrap();
+        let albums = top_albums(
+            &pool,
+            "p",
+            "2024-01-01T00:00:00Z",
+            "2024-02-01T00:00:00Z",
+            10,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            (
+                artists.len(),
+                artists[0].title.as_str(),
+                artists[0].plays,
+                artists[0].listening_ms
+            ),
+            (1, "Artist", 2, 50_000)
+        );
+        assert_eq!(
+            (
+                albums.len(),
+                albums[0].title.as_str(),
+                albums[0].plays,
+                albums[0].listening_ms
+            ),
+            (1, "Album", 2, 50_000)
+        );
+        assert!(
+            period_totals(
+                &pool,
+                "p",
+                "2024-01-01T00:00:00Z",
+                "2024-02-01T00:00:00Z",
+                "week"
+            )
+            .await
+            .is_err()
+        );
     }
 
     #[tokio::test]
