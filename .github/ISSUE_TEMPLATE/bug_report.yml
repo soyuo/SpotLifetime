@@ -1,0 +1,49 @@
+name: Bug report
+description: Report a reproducible problem in SpotLifetime
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please do not include Spotify exports, access tokens, account details, or other personal data. Use synthetic or redacted examples.
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the problem and what you expected instead.
+      placeholder: I expected… but…
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: List the steps that reliably reproduce the problem.
+      placeholder: |
+        1. …
+        2. …
+        3. …
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: SpotLifetime version or commit
+    validations:
+      required: false
+  - type: input
+    id: environment
+    attributes:
+      label: Operating system
+      placeholder: Windows 11, macOS, Linux, etc.
+    validations:
+      required: false
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant error or logs
+      description: Redact tokens, personal information, and local file paths before sharing.
+      render: text
+    validations:
+      required: false
