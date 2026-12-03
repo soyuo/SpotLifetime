@@ -1,6 +1,6 @@
-use sqlx::sqlite::{SqliteConnectOptions, SqlitePoolOptions};
-use std::str::FromStr;
 use tauri::Manager;
+
+mod database;
 
 #[tauri::command]
 fn desktop_runtime() -> RuntimeInfo {
@@ -27,13 +27,8 @@ pub fn run() {
             let app_data = app.path().app_data_dir()?;
             std::fs::create_dir_all(&app_data)?;
             let database_path = app_data.join("spotlifetime.sqlite");
-            let options = SqliteConnectOptions::from_str(&format!("sqlite://{}", database_path.display()))?
-                .create_if_missing(true);
             let database = tauri::async_runtime::block_on(async move {
-                let pool = SqlitePoolOptions::new().max_connections(5).connect_with(options).await?;
-                sqlx::query("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
-                    .execute(&pool).await?;
-                Ok::<_, sqlx::Error>(pool)
+                database::connect(&database_path).await
             })?;
             app.manage(database);
             Ok(())
