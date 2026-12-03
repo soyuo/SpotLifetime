@@ -5,7 +5,60 @@ use std::{
 };
 use tauri::{Emitter, Manager};
 
+fn history_payload(path: &str, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
+    if !path.to_ascii_lowercase().ends_with(".zip") {
+        return Ok(bytes);
+    }
+    use std::io::Read;
+    let mut archive =
+        zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|e| e.to_string())?;
+    let mut records = Vec::new();
+    for index in 0..archive.len() {
+        let mut entry = archive.by_index(index).map_err(|e| e.to_string())?;
+        if entry.name().to_ascii_lowercase().ends_with(".json") {
+            let mut contents = String::new();
+            entry
+                .read_to_string(&mut contents)
+                .map_err(|e| e.to_string())?;
+            let mut file_records: Vec<serde_json::Value> =
+                serde_json::from_str(&contents).map_err(|e| e.to_string())?;
+            records.append(&mut file_records);
+        }
+    }
+    if records.is_empty() {
+        return Err("The ZIP archive contains no listening history records.".to_owned());
+    }
+    serde_json::to_vec(&records).map_err(|e| e.to_string())
+}
+
 mod database;
+
+#[cfg(test)]
+mod archive_tests {
+    use super::history_payload;
+    use std::io::Write;
+
+    #[test]
+    fn zip_history_files_are_combined_without_losing_occurrences() {
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        {
+            let mut zip = zip::ZipWriter::new(&mut bytes);
+            let options = zip::write::SimpleFileOptions::default();
+            zip.start_file("Streaming_History_Audio_0.json", options)
+                .unwrap();
+            zip.write_all(br#"[{"ts":"2024-01-01T00:00:00Z","ms_played":1000}]"#)
+                .unwrap();
+            zip.start_file("Streaming_History_Audio_1.json", options)
+                .unwrap();
+            zip.write_all(br#"[{"ts":"2024-01-02T00:00:00Z","ms_played":2000}]"#)
+                .unwrap();
+            zip.finish().unwrap();
+        }
+        let payload = history_payload("history.zip", bytes.into_inner()).unwrap();
+        let records: Vec<serde_json::Value> = serde_json::from_slice(&payload).unwrap();
+        assert_eq!(records.len(), 2);
+    }
+}
 
 static CANCELLED_IMPORTS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 
@@ -31,7 +84,7 @@ async fn import_history_file(
         .and_then(|v| v.to_str())
         .unwrap_or("history.json")
         .to_owned();
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let bytes = history_payload(&path, std::fs::read(&path).map_err(|e| e.to_string())?)?;
     let _ = app.emit(
         "import-progress",
         ImportProgress {
@@ -179,6 +232,7 @@ struct RuntimeInfo {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
             let app_data = app.path().app_data_dir()?;
             std::fs::create_dir_all(&app_data)?;
@@ -187,6 +241,7 @@ pub fn run() {
                 tauri::async_runtime::block_on(
                     async move { database::connect(&database_path).await },
                 )?;
+            tauri::async_runtime::block_on(sqlx::query("INSERT OR IGNORE INTO profiles(id,name) VALUES('default','My listening history')").execute(&database))?;
             app.manage(database);
             Ok(())
         })

@@ -1,33 +1,81 @@
-import { useQuery } from "@tanstack/react-query";
-import { invoke } from "@tauri-apps/api/core";
-
-type RuntimeInfo = {
-  appName: string;
-  storage: "sqlite";
-  mode: "local-first";
-};
+import { useEffect, useState } from "react";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
+import { open } from "@tauri-apps/plugin-dialog";
+const bars = [28, 56, 88, 120, 72, 104, 44, 80, 36];
 
 function App() {
-  const runtime = useQuery({
-    queryKey: ["desktop-runtime"],
-    queryFn: () => invoke<RuntimeInfo>("desktop_runtime"),
-    retry: false,
-  });
+  const [step, setStep] = useState(0);
+  const [status, setStatus] = useState("");
+  const [taskId, setTaskId] = useState<string | null>(null);
+  const [progress, setProgress] = useState(0);
+  const [theme, setTheme] = useState(() => localStorage.getItem("appearance") ?? "dark");
+  const [timeFormat, setTimeFormat] = useState(() => localStorage.getItem("time-format") ?? "24h");
+  const [timeUnit, setTimeUnit] = useState(() => localStorage.getItem("listening-unit") ?? "hours");
+  const [importResult, setImportResult] = useState<{ inserted: number; errors: number } | null>(null);
+  useEffect(() => {
+    if (!isTauri()) return;
+    let unlisten: (() => void) | undefined;
+    listen<{ phase: string; total: number | null; inserted: number | null; errors: number | null }>("import-progress", ({ payload }) => {
+      if (payload.phase === "validating") setStatus("Validating the selected history…");
+      if (payload.phase === "completed") setProgress(100);
+      if (payload.phase === "failed") setStatus("Import failed. Check that this is a valid Spotify history JSON file.");
+      if (payload.phase === "completed" && payload.total !== null) setStatus(`Import complete: ${payload.inserted ?? 0} saved, ${payload.errors ?? 0} invalid rows skipped.`);
+    }).then(value => { unlisten = value; });
+    return () => unlisten?.();
+  }, []);
+  const steps = [
+    { title: <>Your music.<br />Your lifetime.</>, description: "Discover your entire Spotify listening history, beyond the limits of a single year. Everything in one place, on your own device.", action: "Get Started" },
+    { title: <>Make it<br />feel like yours.</>, description: "Choose the appearance that feels right. You can change it any time in settings.", action: "Continue" },
+    { title: <>Bring your<br />listening history.</>, description: "Import your Spotify Extended Streaming History JSON files. Your data stays on this device.", action: "Choose history file" },
+    { title: <>Importing your<br />history.</>, description: "Your files are validated, normalized, checked for duplicates, and saved locally.", action: "Continue" },
+    { title: <>Your history is<br />ready to explore.</>, description: "Your listening history has been added to your local library.", action: "Continue" },
+    { title: <>Track new listening<br />with Spotify.</>, description: "Connect your Spotify account to track new listening. This step is optional.", action: "Skip for now" },
+    { title: <>You're all set.</>, description: "Your private listening history is ready on this device.", action: "Open SpotLifetime" },
+  ];
+  const current = steps[step];
+
+  async function importHistory() {
+    if (!isTauri()) {
+      setStatus("Importing requires the SpotLifetime desktop app.");
+      return;
+    }
+    const path = await open({ multiple: false, filters: [{ name: "Spotify history", extensions: ["json", "zip"] }] });
+    if (!path || Array.isArray(path)) return;
+    setStep(3);
+    const id = crypto.randomUUID();
+    setTaskId(id);
+    setProgress(0);
+    setStatus("Importing your listening history…");
+    try {
+      const result = await invoke<{ total: number; inserted: number; errors: number; skipped: boolean }>("import_history_file", { profileId: "default", taskId: id, path });
+      setProgress(100);
+      setImportResult({ inserted: result.inserted, errors: result.errors });
+      setStatus(result.skipped ? "This history file was already imported." : `Imported ${result.inserted} records. ${result.errors} invalid rows were skipped.`);
+      setStep(4);
+    } catch (error) {
+      setStatus(String(error));
+      setStep(2);
+    } finally {
+      setTaskId(null);
+    }
+  }
 
   return (
-    <main className="grid min-h-screen place-items-center bg-zinc-950 p-8 text-zinc-100">
-      <section className="w-full max-w-xl rounded-2xl border border-zinc-800 bg-zinc-900 p-8 shadow-xl">
-        <p className="text-sm font-medium tracking-wide text-emerald-400">SPOTLIFETIME</p>
-        <h1 className="mt-3 text-3xl font-semibold">Your listening history, privately.</h1>
-        <p className="mt-3 leading-7 text-zinc-400">
-          A local-first home for your complete Spotify listening history.
-        </p>
-        <div className="mt-8 rounded-xl bg-zinc-950 p-4 text-sm text-zinc-400" aria-live="polite">
-          {runtime.isPending && "Connecting to the local app…"}
-          {runtime.isError && "Desktop runtime is unavailable in browser preview."}
-          {runtime.data && `${runtime.data.appName} · ${runtime.data.storage} · ${runtime.data.mode}`}
-        </div>
+    <main className={`onboarding theme-${theme}`}>
+      <header className="onboarding-header"><div className="brand"><span className="brand-mark">▮▮▮</span> SpotLifetime</div><button className="language" type="button">◎　한국어 / English　⌄</button></header>
+      <section className="onboarding-content" aria-live="polite">
+        <div className="progress"><span>STEP {step + 1} OF {steps.length}</span><div className="dots">{steps.map((_, i) => <i key={i} className={i === step ? "active" : ""} />)}</div></div>
+        {step === 0 && <div className="hero-bars" aria-hidden="true">{bars.map((height, i) => <i key={i} style={{ height }} />)}</div>}
+        {step === 1 && <div className="appearance-form"><div className="theme-options">{["dark", "light", "system"].map(option => <button key={option} type="button" aria-pressed={theme === option} className={`theme-card ${theme === option ? "selected" : ""}`} onClick={() => { setTheme(option); localStorage.setItem("appearance", option); }}><span className={`theme-preview ${option}-preview`} />{option[0].toUpperCase() + option.slice(1)}{theme === option && <b>✓</b>}</button>)}</div><label>Time format<div className="segmented">{["12h", "24h"].map(value => <button key={value} type="button" aria-pressed={timeFormat === value} onClick={() => { setTimeFormat(value); localStorage.setItem("time-format", value); }}>{value}</button>)}</div></label><label>Listening time unit<div className="segmented">{["minutes", "hours", "days"].map(value => <button key={value} type="button" aria-pressed={timeUnit === value} onClick={() => { setTimeUnit(value); localStorage.setItem("listening-unit", value); }}>{value}</button>)}</div></label></div>}
+        {step === 2 && <div className="import-box"><p>Select a Spotify Extended Streaming History JSON or ZIP file. Data is imported only into your local database.</p><button type="button" className="primary" onClick={importHistory}>Choose history file</button>{status && <p role="status">{status}</p>}</div>}
+        {step === 3 && <div className="import-box"><p role="status">{status || "Preparing import…"}</p><progress max="100" value={progress} aria-label="Import progress" /><button type="button" onClick={() => taskId && invoke("cancel_history_import", { taskId })}>Cancel import</button></div>}
+        {step === 4 && <div className="import-box"><strong>Import summary</strong><p>{importResult ? `${importResult.inserted} records saved · ${importResult.errors} invalid rows skipped` : status || "No history file imported yet."}</p></div>}
+        {step === 5 && <div className="import-box"><p>Live tracking is optional. You can set it up later; the offline library works without connecting an account.</p></div>}
+        <div className="welcome-copy"><h1>{current.title}</h1><p>{current.description}</p></div>
+        {step !== 2 && <button className="primary" type="button" onClick={() => step === 3 ? setStep(4) : step < steps.length - 1 ? setStep(step + 1) : setStep(0)}>{current.action}</button>}
       </section>
+      <footer>Your listening history stays on your device. No account required.</footer>
     </main>
   );
 }
