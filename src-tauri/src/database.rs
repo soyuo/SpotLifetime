@@ -262,6 +262,65 @@ pub struct PeriodTotal {
     pub listening_ms: i64,
 }
 
+#[derive(Debug, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryItem {
+    pub media_id: i64,
+    pub title: String,
+    pub plays: i64,
+    pub listening_ms: i64,
+}
+
+pub async fn search_library(
+    pool: &SqlitePool,
+    profile_id: &str,
+    kind: &str,
+    search: &str,
+    order_by: &str,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<LibraryItem>, String> {
+    let sort = match order_by {
+        "title" => "title COLLATE NOCASE ASC, id ASC",
+        "plays" => "plays DESC, title COLLATE NOCASE ASC, id ASC",
+        "listening" => "listening_ms DESC, title COLLATE NOCASE ASC, id ASC",
+        _ => return Err("Unsupported library sort order".to_owned()),
+    };
+    let source = match kind {
+        "tracks" => {
+            "SELECT m.id id,m.title title,COUNT(s.id) plays,COALESCE(SUM(s.ms_played),0) listening_ms FROM media_items m JOIN streams s ON s.media_id=m.id WHERE m.media_type='MUSIC' AND s.profile_id=? AND s.status='CONFIRMED' AND m.title LIKE ? GROUP BY m.id,m.title"
+        }
+        "artists" => {
+            "SELECT a.id id,a.name title,COUNT(s.id) plays,COALESCE(SUM(s.ms_played),0) listening_ms FROM artists a JOIN media_artists ma ON ma.artist_id=a.id JOIN media_items m ON m.id=ma.media_id JOIN streams s ON s.media_id=m.id WHERE m.media_type='MUSIC' AND s.profile_id=? AND s.status='CONFIRMED' AND a.name LIKE ? GROUP BY a.id,a.name"
+        }
+        "albums" => {
+            "SELECT a.id id,a.name title,COUNT(s.id) plays,COALESCE(SUM(s.ms_played),0) listening_ms FROM albums a JOIN media_items m ON m.album_id=a.id JOIN streams s ON s.media_id=m.id WHERE m.media_type='MUSIC' AND s.profile_id=? AND s.status='CONFIRMED' AND a.name LIKE ? GROUP BY a.id,a.name"
+        }
+        _ => return Err("Unsupported library category".to_owned()),
+    };
+    let sql = format!(
+        "SELECT id,title,plays,listening_ms FROM ({source}) ORDER BY {sort} LIMIT ? OFFSET ?"
+    );
+    sqlx::query_as::<_, (i64, String, i64, i64)>(&sql)
+        .bind(profile_id)
+        .bind(format!("%{search}%"))
+        .bind(limit.clamp(1, 100))
+        .bind(offset.max(0))
+        .fetch_all(pool)
+        .await
+        .map(|rows| {
+            rows.into_iter()
+                .map(|(media_id, title, plays, listening_ms)| LibraryItem {
+                    media_id,
+                    title,
+                    plays,
+                    listening_ms,
+                })
+                .collect()
+        })
+        .map_err(|error| error.to_string())
+}
+
 pub async fn period_totals(
     pool: &SqlitePool,
     profile_id: &str,
@@ -607,6 +666,47 @@ mod tests {
                 ranked[0].listening_ms
             ),
             ("A", 1, 30_000)
+        );
+    }
+
+    #[tokio::test]
+    async fn library_search_filters_sorts_pages_and_scopes_profile() {
+        let pool = memory_db().await;
+        migrate(&pool).await.unwrap();
+        sqlx::query("INSERT INTO profiles(id,name) VALUES('p','Local'),('other','Other')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        import_history(&pool, "p", "library.json", br#"[{"ts":"2024-01-02T03:04:05Z","ms_played":10000,"spotify_track_uri":"spotify:track:a","master_metadata_track_name":"Amber","master_metadata_album_artist_name":"Artist"},{"ts":"2024-01-03T03:04:05Z","ms_played":30000,"spotify_track_uri":"spotify:track:b","master_metadata_track_name":"Blue","master_metadata_album_artist_name":"Artist"}]"#).await.unwrap();
+        import_history(&pool, "other", "other.json", br#"[{"ts":"2024-01-02T03:04:05Z","ms_played":90000,"spotify_track_uri":"spotify:track:c","master_metadata_track_name":"Amber"}]"#).await.unwrap();
+        let page = search_library(&pool, "p", "tracks", "", "listening", 1, 0)
+            .await
+            .unwrap();
+        assert_eq!(
+            (page.len(), page[0].title.as_str(), page[0].listening_ms),
+            (1, "Blue", 30_000)
+        );
+        let matches = search_library(&pool, "p", "tracks", "amb", "title", 50, 0)
+            .await
+            .unwrap();
+        assert_eq!(
+            matches
+                .iter()
+                .map(|item| item.title.as_str())
+                .collect::<Vec<_>>(),
+            ["Amber"]
+        );
+        assert_eq!(
+            search_library(&pool, "p", "artists", "Artist", "plays", 50, 0)
+                .await
+                .unwrap()
+                .len(),
+            1
+        );
+        assert!(
+            search_library(&pool, "p", "tracks", "", "random", 50, 0)
+                .await
+                .is_err()
         );
     }
 

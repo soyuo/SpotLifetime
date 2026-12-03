@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
+import Library from "./Library";
 const bars = [28, 56, 88, 120, 72, 104, 44, 80, 36];
 
 function PrimaryButton({ children, onClick }: { children: React.ReactNode; onClick: () => void }) {
@@ -14,6 +15,7 @@ function StepProgress({ step, count }: { step: number; count: number }) {
 
 function App() {
   const [step, setStep] = useState(0);
+  const [showLibrary, setShowLibrary] = useState(false);
   const [status, setStatus] = useState("");
   const [taskId, setTaskId] = useState<string | null>(null);
   const [progress, setProgress] = useState(0);
@@ -42,6 +44,7 @@ function App() {
     { title: <>You're all set.</>, description: "Your private listening history is ready on this device.", action: "Open SpotLifetime" },
   ];
   const current = steps[step];
+  if (showLibrary) return <Library />;
 
   async function importHistory() {
     if (!isTauri()) {
@@ -76,12 +79,12 @@ function App() {
         <StepProgress step={step} count={steps.length} />
         {step === 0 && <div className="hero-bars" aria-hidden="true">{bars.map((height, i) => <i key={i} style={{ height }} />)}</div>}
         {step === 1 && <div className="appearance-form"><div className="theme-options">{["dark", "light", "system"].map(option => <button key={option} type="button" aria-pressed={theme === option} className={`theme-card ${theme === option ? "selected" : ""}`} onClick={() => { setTheme(option); localStorage.setItem("appearance", option); }}><span className={`theme-preview ${option}-preview`} />{option[0].toUpperCase() + option.slice(1)}{theme === option && <b>✓</b>}</button>)}</div><label>Time format<div className="segmented">{["12h", "24h"].map(value => <button key={value} type="button" aria-pressed={timeFormat === value} onClick={() => { setTimeFormat(value); localStorage.setItem("time-format", value); }}>{value}</button>)}</div></label><label>Listening time unit<div className="segmented">{["minutes", "hours", "days"].map(value => <button key={value} type="button" aria-pressed={timeUnit === value} onClick={() => { setTimeUnit(value); localStorage.setItem("listening-unit", value); }}>{value}</button>)}</div></label></div>}
-        {step === 2 && <div className="import-box"><p>Select a Spotify Extended Streaming History JSON or ZIP file. Data is imported only into your local database.</p><button type="button" className="primary" onClick={importHistory}>Choose history file</button>{status && <p role="status">{status}</p>}</div>}
+        {step === 2 && <div className="import-box"><p>Select a Spotify Extended Streaming History JSON or ZIP file. Data is imported only into your local database.</p><button type="button" className="primary" onClick={importHistory}>Choose history file</button><button type="button" onClick={() => setStep(5)}>Continue without importing</button>{status && <p role="status">{status}</p>}</div>}
         {step === 3 && <div className="import-box"><p role="status">{status || "Preparing import…"}</p><progress max="100" value={progress} aria-label="Import progress" /><button type="button" onClick={() => taskId && invoke("cancel_history_import", { taskId })}>Cancel import</button></div>}
         {step === 4 && <div className="import-box"><strong>Import summary</strong><p>{importResult ? `${importResult.inserted} records saved · ${importResult.errors} invalid rows skipped` : status || "No history file imported yet."}</p></div>}
         {step === 5 && <div className="import-box"><p>Live tracking is optional. You can set it up later; the offline library works without connecting an account.</p></div>}
         <div className="welcome-copy"><h1>{current.title}</h1><p>{current.description}</p></div>
-        {step !== 2 && step !== 3 && <PrimaryButton onClick={() => step < steps.length - 1 ? setStep(step + 1) : setStep(0)}>{current.action}</PrimaryButton>}
+        {step !== 2 && step !== 3 && <PrimaryButton onClick={() => step < steps.length - 1 ? setStep(step + 1) : setShowLibrary(true)}>{current.action}</PrimaryButton>}
       </section>
       <footer>Your listening history stays on your device. No account required.</footer>
     </main>
