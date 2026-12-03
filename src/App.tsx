@@ -4,6 +4,14 @@ import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 const bars = [28, 56, 88, 120, 72, 104, 44, 80, 36];
 
+function PrimaryButton({ children, onClick }: { children: React.ReactNode; onClick: () => void }) {
+  return <button className="primary" type="button" onClick={onClick}>{children}</button>;
+}
+
+function StepProgress({ step, count }: { step: number; count: number }) {
+  return <div className="progress"><span>STEP {step + 1} OF {count}</span><div className="dots" aria-label={`Step ${step + 1} of ${count}`}>{Array.from({ length: count }, (_, i) => <i key={i} className={i === step ? "active" : ""} />)}</div></div>;
+}
+
 function App() {
   const [step, setStep] = useState(0);
   const [status, setStatus] = useState("");
@@ -65,7 +73,7 @@ function App() {
     <main className={`onboarding theme-${theme}`}>
       <header className="onboarding-header"><div className="brand"><span className="brand-mark">▮▮▮</span> SpotLifetime</div><button className="language" type="button">◎　한국어 / English　⌄</button></header>
       <section className="onboarding-content" aria-live="polite">
-        <div className="progress"><span>STEP {step + 1} OF {steps.length}</span><div className="dots">{steps.map((_, i) => <i key={i} className={i === step ? "active" : ""} />)}</div></div>
+        <StepProgress step={step} count={steps.length} />
         {step === 0 && <div className="hero-bars" aria-hidden="true">{bars.map((height, i) => <i key={i} style={{ height }} />)}</div>}
         {step === 1 && <div className="appearance-form"><div className="theme-options">{["dark", "light", "system"].map(option => <button key={option} type="button" aria-pressed={theme === option} className={`theme-card ${theme === option ? "selected" : ""}`} onClick={() => { setTheme(option); localStorage.setItem("appearance", option); }}><span className={`theme-preview ${option}-preview`} />{option[0].toUpperCase() + option.slice(1)}{theme === option && <b>✓</b>}</button>)}</div><label>Time format<div className="segmented">{["12h", "24h"].map(value => <button key={value} type="button" aria-pressed={timeFormat === value} onClick={() => { setTimeFormat(value); localStorage.setItem("time-format", value); }}>{value}</button>)}</div></label><label>Listening time unit<div className="segmented">{["minutes", "hours", "days"].map(value => <button key={value} type="button" aria-pressed={timeUnit === value} onClick={() => { setTimeUnit(value); localStorage.setItem("listening-unit", value); }}>{value}</button>)}</div></label></div>}
         {step === 2 && <div className="import-box"><p>Select a Spotify Extended Streaming History JSON or ZIP file. Data is imported only into your local database.</p><button type="button" className="primary" onClick={importHistory}>Choose history file</button>{status && <p role="status">{status}</p>}</div>}
@@ -73,7 +81,7 @@ function App() {
         {step === 4 && <div className="import-box"><strong>Import summary</strong><p>{importResult ? `${importResult.inserted} records saved · ${importResult.errors} invalid rows skipped` : status || "No history file imported yet."}</p></div>}
         {step === 5 && <div className="import-box"><p>Live tracking is optional. You can set it up later; the offline library works without connecting an account.</p></div>}
         <div className="welcome-copy"><h1>{current.title}</h1><p>{current.description}</p></div>
-        {step !== 2 && <button className="primary" type="button" onClick={() => step === 3 ? setStep(4) : step < steps.length - 1 ? setStep(step + 1) : setStep(0)}>{current.action}</button>}
+        {step !== 2 && step !== 3 && <PrimaryButton onClick={() => step < steps.length - 1 ? setStep(step + 1) : setStep(0)}>{current.action}</PrimaryButton>}
       </section>
       <footer>Your listening history stays on your device. No account required.</footer>
     </main>
