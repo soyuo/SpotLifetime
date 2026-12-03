@@ -116,6 +116,45 @@ pub async fn import_history_cancellable(
             .fetch_one(&mut *tx)
             .await
             .map_err(|e| e.to_string())?;
+        if let Some(artist) = record.artist.as_deref().filter(|v| !v.is_empty()) {
+            sqlx::query("INSERT OR IGNORE INTO artists(name,normalized_name) VALUES(?,?)")
+                .bind(artist)
+                .bind(artist.to_lowercase())
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?;
+            let artist_id: i64 = sqlx::query_scalar(
+                "SELECT id FROM artists WHERE normalized_name=? AND name=? ORDER BY id LIMIT 1",
+            )
+            .bind(artist.to_lowercase())
+            .bind(artist)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+            sqlx::query(
+                "INSERT OR IGNORE INTO media_artists(media_id,artist_id,is_primary) VALUES(?,?,1)",
+            )
+            .bind(media_id)
+            .bind(artist_id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+        }
+        if let Some(album) = record.album.as_deref().filter(|v| !v.is_empty()) {
+            sqlx::query("INSERT INTO albums(name) SELECT ? WHERE NOT EXISTS(SELECT 1 FROM albums WHERE name=?)").bind(album).bind(album).execute(&mut *tx).await.map_err(|e| e.to_string())?;
+            let album_id: i64 =
+                sqlx::query_scalar("SELECT id FROM albums WHERE name=? ORDER BY id LIMIT 1")
+                    .bind(album)
+                    .fetch_one(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            sqlx::query("UPDATE media_items SET album_id=? WHERE id=? AND album_id IS NULL")
+                .bind(album_id)
+                .bind(media_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?;
+        }
         let ended = record
             .ended_at
             .format(&time::format_description::well_known::Rfc3339)
@@ -193,6 +232,40 @@ pub struct ImportSummary {
     pub inserted: i64,
     pub errors: i64,
     pub skipped: bool,
+}
+
+#[derive(Debug, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct ListeningStatistics {
+    pub total_ms: i64,
+    pub total_records: i64,
+    pub valid_streams: i64,
+    pub unique_tracks: i64,
+    pub unique_artists: i64,
+    pub unique_albums: i64,
+}
+
+pub async fn listening_statistics(
+    pool: &SqlitePool,
+    profile_id: &str,
+    minimum_valid_ms: i64,
+) -> Result<ListeningStatistics, String> {
+    let row = sqlx::query_as::<_, (i64, i64, i64, i64, i64, i64)>(
+        "SELECT COALESCE(SUM(CASE WHEN s.status='CONFIRMED' THEN s.ms_played ELSE 0 END),0), COUNT(*), COALESCE(SUM(CASE WHEN s.ms_played>=? THEN 1 ELSE 0 END),0), COUNT(DISTINCT CASE WHEN m.media_type='MUSIC' THEN m.id END), COUNT(DISTINCT ma.artist_id), COUNT(DISTINCT m.album_id) FROM streams s JOIN media_items m ON m.id=s.media_id LEFT JOIN media_artists ma ON ma.media_id=m.id WHERE s.profile_id=? AND s.status IN ('CONFIRMED','ESTIMATED') AND m.media_type='MUSIC'",
+    )
+    .bind(minimum_valid_ms.max(0))
+    .bind(profile_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|e| e.to_string())?;
+    Ok(ListeningStatistics {
+        total_ms: row.0,
+        total_records: row.1,
+        valid_streams: row.2,
+        unique_tracks: row.3,
+        unique_artists: row.4,
+        unique_albums: row.5,
+    })
 }
 
 async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::Error> {
@@ -382,6 +455,36 @@ mod tests {
         let confirmed_ms: i64 = sqlx::query_scalar("SELECT COALESCE(SUM(s.ms_played),0) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id='p' AND s.status='CONFIRMED' AND m.media_type='MUSIC'")
             .fetch_one(&pool).await.unwrap();
         assert_eq!((total, linked, duplicates, confirmed_ms), (2, 1, 1, 2400));
+    }
+
+    #[tokio::test]
+    async fn statistics_scope_confirmed_music_and_count_valid_plays() {
+        let pool = memory_db().await;
+        migrate(&pool).await.unwrap();
+        sqlx::query("INSERT INTO profiles(id,name) VALUES('p','Local')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        import_history(&pool, "p", "music.json", br#"[{"ts":"2024-01-02T03:04:05Z","ms_played":40000,"spotify_track_uri":"spotify:track:one","master_metadata_track_name":"Song","master_metadata_album_artist_name":"Artist","master_metadata_album_album_name":"Album"},{"ts":"2024-01-02T03:05:05Z","ms_played":10000,"spotify_track_uri":"spotify:track:two","master_metadata_album_artist_name":"Artist","master_metadata_album_album_name":"Album"}]"#).await.unwrap();
+        sqlx::query("UPDATE streams SET status='ESTIMATED' WHERE ms_played=10000")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let stats = listening_statistics(&pool, "p", 30_000).await.unwrap();
+        assert_eq!(
+            stats,
+            ListeningStatistics {
+                total_ms: 40_000,
+                total_records: 2,
+                valid_streams: 1,
+                unique_tracks: 2,
+                unique_artists: 1,
+                unique_albums: 1
+            }
+        );
+        import_history(&pool, "p", "repeat.json", br#"[{"ts":"2024-01-02T03:04:05Z","ms_played":40000,"spotify_track_uri":"spotify:track:one","master_metadata_album_artist_name":"Artist","master_metadata_album_album_name":"Album"}]"#).await.unwrap();
+        let stats = listening_statistics(&pool, "p", 30_000).await.unwrap();
+        assert_eq!((stats.unique_artists, stats.unique_albums), (1, 1));
     }
 
     #[tokio::test]

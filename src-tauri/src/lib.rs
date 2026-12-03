@@ -68,6 +68,15 @@ async fn import_history_file(
 }
 
 #[tauri::command]
+async fn get_listening_statistics(
+    database: tauri::State<'_, sqlx::SqlitePool>,
+    profile_id: String,
+    minimum_valid_ms: Option<i64>,
+) -> Result<database::ListeningStatistics, String> {
+    database::listening_statistics(&database, &profile_id, minimum_valid_ms.unwrap_or(30_000)).await
+}
+
+#[tauri::command]
 fn cancel_history_import(task_id: String) {
     CANCELLED_IMPORTS
         .get_or_init(|| Mutex::new(HashSet::new()))
@@ -112,7 +121,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             desktop_runtime,
             import_history_file,
-            cancel_history_import
+            cancel_history_import,
+            get_listening_statistics
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
