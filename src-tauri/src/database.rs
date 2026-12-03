@@ -87,6 +87,9 @@ pub async fn import_history_cancellable(
         .map_err(|e| e.to_string())?;
     sqlx::query("INSERT INTO import_files(id,import_id,filename,sha256,file_size,detected_schema,status) VALUES(?,?,?,?,?,?,'COMPLETED')")
         .bind(&file_id).bind(&import_id).bind(filename).bind(&hash).bind(bytes.len() as i64).bind(schema.as_str()).execute(&mut *tx).await.map_err(|e| e.to_string())?;
+    let mut seen_in_file = std::collections::HashMap::<String, i64>::new();
+    let mut duplicate_count = 0_i64;
+    let mut inserted_count = 0_i64;
     for (i, record) in records.iter().enumerate() {
         if is_cancelled() {
             return Err("Import cancelled".to_owned());
@@ -117,13 +120,37 @@ pub async fn import_history_cancellable(
             .ended_at
             .format(&time::format_description::well_known::Rfc3339)
             .map_err(|e| e.to_string())?;
-        let fingerprint = format!("{}:{}:{}:{}", ended, record.ms_played, identity, i);
-        let result = sqlx::query("INSERT INTO streams(profile_id,media_id,ended_at,ms_played,platform,shuffle,skipped,offline,source,status,fingerprint) VALUES(?,?,?,?,?,?,?,?,?,'CONFIRMED',?)")
-            .bind(profile_id).bind(media_id).bind(ended).bind(record.ms_played).bind(&record.platform).bind(record.shuffle).bind(record.skipped).bind(record.offline).bind(source).bind(fingerprint).execute(&mut *tx).await.map_err(|e| e.to_string())?;
+        let fingerprint = format!(
+            "{}:{}:{}:{}:{}",
+            profile_id,
+            ended,
+            record.ms_played,
+            identity,
+            record.platform.as_deref().unwrap_or("")
+        );
+        let occurrence = seen_in_file.entry(fingerprint.clone()).or_default();
+        *occurrence += 1;
+        let prior_count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM streams WHERE profile_id=? AND fingerprint=?")
+                .bind(profile_id)
+                .bind(&fingerprint)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?;
+        let stream_id = if *occurrence <= prior_count {
+            duplicate_count += 1;
+            sqlx::query_scalar("SELECT id FROM streams WHERE profile_id=? AND fingerprint=? ORDER BY id LIMIT 1 OFFSET ?")
+                .bind(profile_id).bind(&fingerprint).bind(*occurrence - 1).fetch_one(&mut *tx).await.map_err(|e| e.to_string())?
+        } else {
+            let result = sqlx::query("INSERT INTO streams(profile_id,media_id,ended_at,ms_played,platform,shuffle,skipped,offline,source,status,fingerprint) VALUES(?,?,?,?,?,?,?,?,?,'CONFIRMED',?)")
+                .bind(profile_id).bind(media_id).bind(ended).bind(record.ms_played).bind(&record.platform).bind(record.shuffle).bind(record.skipped).bind(record.offline).bind(source).bind(fingerprint).execute(&mut *tx).await.map_err(|e| e.to_string())?;
+            inserted_count += 1;
+            result.last_insert_rowid()
+        };
         sqlx::query(
             "INSERT INTO stream_imports(stream_id,import_file_id,occurrence_index) VALUES(?,?,?)",
         )
-        .bind(result.last_insert_rowid())
+        .bind(stream_id)
         .bind(&file_id)
         .bind(i as i64)
         .execute(&mut *tx)
@@ -132,7 +159,7 @@ pub async fn import_history_cancellable(
     }
     let count = records.len() as i64 + row_errors.len() as i64;
     let error_count = row_errors.len() as i64;
-    sqlx::query("UPDATE imports SET completed_at=CURRENT_TIMESTAMP,total_count=?,inserted_count=?,error_count=?,status=? WHERE id=?").bind(count).bind(records.len() as i64).bind(error_count).bind(if error_count == 0 { "COMPLETED" } else { "PARTIALLY_COMPLETED" }).bind(&import_id).execute(&mut *tx).await.map_err(|e| e.to_string())?;
+    sqlx::query("UPDATE imports SET completed_at=CURRENT_TIMESTAMP,total_count=?,inserted_count=?,duplicate_count=?,error_count=?,status=? WHERE id=?").bind(count).bind(inserted_count).bind(duplicate_count).bind(error_count).bind(if error_count == 0 { "COMPLETED" } else { "PARTIALLY_COMPLETED" }).bind(&import_id).execute(&mut *tx).await.map_err(|e| e.to_string())?;
     for (row_number, error) in &row_errors {
         sqlx::query("INSERT INTO import_errors(import_id,import_file_id,row_number,error_code,message) VALUES(?,?,?,?,?)")
             .bind(&import_id).bind(&file_id).bind(*row_number as i64).bind(format!("{error:?}")).bind(format!("Invalid history row: {error:?}"))
@@ -150,7 +177,7 @@ pub async fn import_history_cancellable(
         file_id,
         schema: schema.as_str().to_owned(),
         total: count,
-        inserted: records.len() as i64,
+        inserted: inserted_count,
         errors: error_count,
         skipped: false,
     })
@@ -318,6 +345,43 @@ mod tests {
             .await
             .unwrap();
         assert_eq!((imports, files, streams), (0, 0, 0));
+    }
+
+    #[tokio::test]
+    async fn overlapping_exports_preserve_within_file_multiplicity() {
+        let pool = memory_db().await;
+        migrate(&pool).await.unwrap();
+        sqlx::query("INSERT INTO profiles(id,name) VALUES('p','Local')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let play = r#"{"ts":"2024-01-02T03:04:05Z","ms_played":1200,"spotify_track_uri":"spotify:track:one","platform":"Web"}"#;
+        let first = format!("[{play},{play}]");
+        let first_summary = import_history(&pool, "p", "first.json", first.as_bytes())
+            .await
+            .unwrap();
+        assert_eq!(first_summary.inserted, 2);
+        let second = format!("[{play}]");
+        let second_summary = import_history(&pool, "p", "second.json", second.as_bytes())
+            .await
+            .unwrap();
+        assert_eq!(
+            (second_summary.inserted, second_summary.skipped),
+            (0, false)
+        );
+        let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM streams WHERE profile_id='p'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let linked: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM stream_imports si JOIN import_files f ON f.id=si.import_file_id WHERE f.filename='second.json'").fetch_one(&pool).await.unwrap();
+        let duplicates: i64 = sqlx::query_scalar("SELECT duplicate_count FROM imports WHERE id=?")
+            .bind(second_summary.import_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let confirmed_ms: i64 = sqlx::query_scalar("SELECT COALESCE(SUM(s.ms_played),0) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id='p' AND s.status='CONFIRMED' AND m.media_type='MUSIC'")
+            .fetch_one(&pool).await.unwrap();
+        assert_eq!((total, linked, duplicates, confirmed_ms), (2, 1, 1, 2400));
     }
 
     #[tokio::test]
