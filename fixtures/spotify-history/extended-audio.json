@@ -1,0 +1,32 @@
+[
+  {
+    "ts": "2024-01-02T03:04:05Z",
+    "ms_played": 18342,
+    "trackName": "Fictional Song",
+    "artistName": "Example Artist",
+    "albumName": "Example Album",
+    "spotify_track_uri": "spotify:track:0000000000000000000000",
+    "master_metadata_track_name": "Fictional Song",
+    "master_metadata_album_artist_name": "Example Artist",
+    "master_metadata_album_album_name": "Example Album",
+    "platform": "Example OS",
+    "conn_country": "KR",
+    "reason_start": "trackdone",
+    "reason_end": "fwdbtn",
+    "shuffle": false,
+    "skipped": true,
+    "offline": false,
+    "incognito_mode": null,
+    "ip_addr": "192.0.2.10",
+    "user_agent": "Synthetic fixture; not a real client"
+  },
+  {
+    "ts": "2024-01-02T03:05:00Z",
+    "ms_played": 55000,
+    "spotify_episode_uri": "spotify:episode:0000000000000000000000",
+    "episode_name": "Fictional Episode",
+    "episode_show_name": "Example Show",
+    "platform": null,
+    "shuffle": null
+  }
+]

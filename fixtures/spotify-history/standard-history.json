@@ -1,0 +1,14 @@
+[
+  {
+    "endTime": "Jan 2, 2024 3:04am",
+    "artistName": "Example Artist",
+    "trackName": "Fictional Song",
+    "msPlayed": 18342
+  },
+  {
+    "endTime": "Jan 2, 2024 3:05am",
+    "artistName": null,
+    "trackName": "Untitled local audio",
+    "msPlayed": 55000
+  }
+]
