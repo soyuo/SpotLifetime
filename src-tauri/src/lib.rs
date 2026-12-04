@@ -148,6 +148,16 @@ async fn get_top_tracks(
 }
 
 #[tauri::command]
+async fn get_advanced_analytics(
+    database: tauri::State<'_, sqlx::SqlitePool>,
+    profile_id: String,
+    start_inclusive: String,
+    end_exclusive: String,
+) -> Result<database::AdvancedAnalytics, String> {
+    database::advanced_analytics(&database, &profile_id, &start_inclusive, &end_exclusive).await
+}
+
+#[tauri::command]
 async fn get_period_totals(
     database: tauri::State<'_, sqlx::SqlitePool>,
     profile_id: String,
@@ -299,6 +309,7 @@ pub fn run() {
             cancel_history_import,
             get_listening_statistics,
             get_top_tracks,
+            get_advanced_analytics,
             get_period_totals,
             get_top_artists,
             get_top_albums
