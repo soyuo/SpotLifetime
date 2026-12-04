@@ -258,6 +258,57 @@ pub async fn record_live_estimate(
     tx.commit().await.map_err(|e| e.to_string())
 }
 
+#[derive(Clone, sqlx::FromRow)]
+pub struct LiveSession {
+    pub spotify_uri: String,
+    pub progress_ms: i64,
+    pub observed_at: String,
+}
+
+pub async fn get_live_session(
+    pool: &SqlitePool,
+    profile_id: &str,
+) -> Result<Option<LiveSession>, String> {
+    sqlx::query_as(
+        "SELECT spotify_uri,progress_ms,observed_at FROM live_sessions WHERE profile_id=?",
+    )
+    .bind(profile_id)
+    .fetch_optional(pool)
+    .await
+    .map_err(|error| error.to_string())
+}
+
+pub async fn save_live_session(
+    pool: &SqlitePool,
+    profile_id: &str,
+    spotify_uri: &str,
+    title: &str,
+    progress_ms: u64,
+    observed_at: &str,
+    state: &str,
+) -> Result<(), String> {
+    sqlx::query("INSERT INTO live_sessions(profile_id,spotify_uri,title,progress_ms,observed_at,state) VALUES(?,?,?,?,?,?) ON CONFLICT(profile_id) DO UPDATE SET spotify_uri=excluded.spotify_uri,title=excluded.title,progress_ms=excluded.progress_ms,observed_at=excluded.observed_at,state=excluded.state")
+        .bind(profile_id)
+        .bind(spotify_uri)
+        .bind(title)
+        .bind(progress_ms as i64)
+        .bind(observed_at)
+        .bind(state)
+        .execute(pool)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+pub async fn clear_live_session(pool: &SqlitePool, profile_id: &str) -> Result<(), String> {
+    sqlx::query("DELETE FROM live_sessions WHERE profile_id=?")
+        .bind(profile_id)
+        .execute(pool)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
 const INITIAL_SCHEMA: &str = r#"
 CREATE TABLE profiles (id TEXT PRIMARY KEY, name TEXT NOT NULL, spotify_user_id TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE artists (id INTEGER PRIMARY KEY, spotify_uri TEXT UNIQUE, name TEXT NOT NULL, normalized_name TEXT NOT NULL, image_path TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
@@ -974,6 +1025,13 @@ async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::Error> {
             .execute(&mut *tx)
             .await?;
     }
+    if version < 3 {
+        sqlx::query("CREATE TABLE live_sessions (profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE, spotify_uri TEXT NOT NULL, title TEXT NOT NULL, progress_ms INTEGER NOT NULL, observed_at TEXT NOT NULL, state TEXT NOT NULL)")
+            .execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO schema_migrations(version) VALUES (3)")
+            .execute(&mut *tx)
+            .await?;
+    }
     tx.commit().await
 }
 
@@ -990,6 +1048,40 @@ mod tests {
         sqlx::query("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
             .execute(&pool).await.unwrap();
         pool
+    }
+
+    #[tokio::test]
+    async fn live_session_survives_reopen_and_can_be_cleared() {
+        let pool = memory_db().await;
+        sqlx::query("CREATE TABLE profiles(id TEXT PRIMARY KEY,name TEXT NOT NULL)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("CREATE TABLE live_sessions(profile_id TEXT PRIMARY KEY,spotify_uri TEXT NOT NULL,title TEXT NOT NULL,progress_ms INTEGER NOT NULL,observed_at TEXT NOT NULL,state TEXT NOT NULL)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO profiles(id,name) VALUES('p','Profile')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        save_live_session(
+            &pool,
+            "p",
+            "spotify:track:one",
+            "Track One",
+            12_000,
+            "2026-12-04T00:00:00Z",
+            "PLAYING",
+        )
+        .await
+        .unwrap();
+        let session = get_live_session(&pool, "p").await.unwrap().unwrap();
+        assert_eq!(session.spotify_uri, "spotify:track:one");
+        assert_eq!(session.progress_ms, 12_000);
+        assert_eq!(session.observed_at, "2026-12-04T00:00:00Z");
+        clear_live_session(&pool, "p").await.unwrap();
+        assert!(get_live_session(&pool, "p").await.unwrap().is_none());
     }
 
     #[tokio::test]

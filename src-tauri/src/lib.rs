@@ -328,6 +328,29 @@ async fn get_spotify_playback(
         }
         old
     };
+    let previous = match previous {
+        Some(previous) => Some(previous),
+        None => {
+            let stored = database::get_live_session(&database, "default").await?;
+            stored.and_then(|sample| {
+                let observed_at = time::OffsetDateTime::parse(
+                    &sample.observed_at,
+                    &time::format_description::well_known::Rfc3339,
+                )
+                .ok()?;
+                let elapsed = (time::OffsetDateTime::now_utc() - observed_at).whole_milliseconds();
+                if !(0..=60_000).contains(&elapsed) {
+                    return None;
+                }
+                Some(PlaybackSample {
+                    uri: sample.spotify_uri,
+                    progress_ms: sample.progress_ms.max(0) as u64,
+                    sampled_at: std::time::Instant::now()
+                        .checked_sub(std::time::Duration::from_millis(elapsed as u64))?,
+                })
+            })
+        }
+    };
     if let (Some(previous), Some(now)) = (previous, current.as_ref()) {
         if previous.uri == now.0 && now.1 > previous.progress_ms {
             let observed = estimated_interval_ms(
@@ -361,6 +384,26 @@ async fn get_spotify_playback(
                 .await?;
             }
         }
+    }
+    if let Some((uri, progress_ms)) = current {
+        let observed_at = time::OffsetDateTime::now_utc()
+            .format(&time::format_description::well_known::Rfc3339)
+            .map_err(|e| e.to_string())?;
+        database::save_live_session(
+            &database,
+            "default",
+            &uri,
+            playback
+                .as_ref()
+                .and_then(|p| p.title.as_deref())
+                .unwrap_or("Unknown track"),
+            progress_ms,
+            &observed_at,
+            "PLAYING",
+        )
+        .await?;
+    } else {
+        database::clear_live_session(&database, "default").await?;
     }
     Ok(playback)
 }

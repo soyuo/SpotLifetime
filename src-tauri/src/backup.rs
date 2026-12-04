@@ -167,7 +167,7 @@ pub fn restore(database_path: &Path, bytes: &[u8]) -> Result<String, String> {
             )
         })
         .map_err(|e| e.to_string())?;
-    if version != 2 {
+    if !(2..=3).contains(&version) {
         return Err("Backup database schema is not supported by this app".into());
     }
     let _: crate::database::AppSettings =
@@ -183,6 +183,13 @@ pub fn restore(database_path: &Path, bytes: &[u8]) -> Result<String, String> {
         .execute(
             "ATTACH DATABASE ? AS restored",
             [restored_file.path().to_string_lossy()],
+        )
+        .map_err(|e| e.to_string())?;
+    let has_live_sessions: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM restored.sqlite_master WHERE type='table' AND name='live_sessions')",
+            [],
+            |row| row.get(0),
         )
         .map_err(|e| e.to_string())?;
     let transaction = connection
@@ -201,6 +208,7 @@ pub fn restore(database_path: &Path, bytes: &[u8]) -> Result<String, String> {
         "import_errors",
         "stream_imports",
         "app_settings",
+        "live_sessions",
     ];
     for table in tables.iter().rev() {
         transaction
@@ -208,11 +216,19 @@ pub fn restore(database_path: &Path, bytes: &[u8]) -> Result<String, String> {
             .map_err(|e| e.to_string())?;
     }
     for table in tables {
+        if table == "live_sessions" && !has_live_sessions {
+            continue;
+        }
         transaction
             .execute(
                 &format!("INSERT INTO main.{table} SELECT * FROM restored.{table}"),
                 [],
             )
+            .map_err(|e| e.to_string())?;
+    }
+    if !has_live_sessions {
+        transaction
+            .execute_batch("CREATE TABLE live_sessions (profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE, spotify_uri TEXT NOT NULL, title TEXT NOT NULL, progress_ms INTEGER NOT NULL, observed_at TEXT NOT NULL, state TEXT NOT NULL); INSERT INTO schema_migrations(version) VALUES (3);")
             .map_err(|e| e.to_string())?;
     }
     transaction.commit().map_err(|e| e.to_string())?;
@@ -238,6 +254,17 @@ mod tests {
         crate::database::write_app_setting(&pool, "theme", "light")
             .await
             .unwrap();
+        crate::database::save_live_session(
+            &pool,
+            "backup-test",
+            "spotify:track:session",
+            "Session track",
+            17_000,
+            "2026-12-04T00:00:00Z",
+            "PLAYING",
+        )
+        .await
+        .unwrap();
         let settings =
             serde_json::to_string(&crate::database::read_app_settings(&pool).await.unwrap())
                 .unwrap();
@@ -260,6 +287,14 @@ mod tests {
                 .unwrap()
                 .theme,
             "light"
+        );
+        assert_eq!(
+            crate::database::get_live_session(&pool, "backup-test")
+                .await
+                .unwrap()
+                .unwrap()
+                .progress_ms,
+            17_000
         );
         assert_eq!(
             serde_json::from_str::<crate::database::AppSettings>(&restored_settings)
