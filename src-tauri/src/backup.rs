@@ -167,7 +167,7 @@ pub fn restore(database_path: &Path, bytes: &[u8]) -> Result<String, String> {
             )
         })
         .map_err(|e| e.to_string())?;
-    if !(2..=3).contains(&version) {
+    if !(2..=4).contains(&version) {
         return Err("Backup database schema is not supported by this app".into());
     }
     let _: crate::database::AppSettings =
@@ -192,6 +192,13 @@ pub fn restore(database_path: &Path, bytes: &[u8]) -> Result<String, String> {
             |row| row.get(0),
         )
         .map_err(|e| e.to_string())?;
+    let has_reconciliations: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM restored.sqlite_master WHERE type='table' AND name='stream_reconciliations')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
     let transaction = connection
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
@@ -209,6 +216,7 @@ pub fn restore(database_path: &Path, bytes: &[u8]) -> Result<String, String> {
         "stream_imports",
         "app_settings",
         "live_sessions",
+        "stream_reconciliations",
     ];
     for table in tables.iter().rev() {
         transaction
@@ -216,7 +224,9 @@ pub fn restore(database_path: &Path, bytes: &[u8]) -> Result<String, String> {
             .map_err(|e| e.to_string())?;
     }
     for table in tables {
-        if table == "live_sessions" && !has_live_sessions {
+        if (table == "live_sessions" && !has_live_sessions)
+            || (table == "stream_reconciliations" && !has_reconciliations)
+        {
             continue;
         }
         transaction
@@ -229,6 +239,11 @@ pub fn restore(database_path: &Path, bytes: &[u8]) -> Result<String, String> {
     if !has_live_sessions {
         transaction
             .execute_batch("CREATE TABLE live_sessions (profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE, spotify_uri TEXT NOT NULL, title TEXT NOT NULL, progress_ms INTEGER NOT NULL, observed_at TEXT NOT NULL, state TEXT NOT NULL); INSERT INTO schema_migrations(version) VALUES (3);")
+            .map_err(|e| e.to_string())?;
+    }
+    if !has_reconciliations {
+        transaction
+            .execute_batch("CREATE TABLE stream_reconciliations (id INTEGER PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, official_stream_id INTEGER NOT NULL REFERENCES streams(id) ON DELETE CASCADE, estimated_stream_id INTEGER REFERENCES streams(id) ON DELETE SET NULL, outcome TEXT NOT NULL CHECK(outcome IN ('MATCHED','POSSIBLE_MATCH','CONFLICT','UNMATCHED')), created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(official_stream_id)); CREATE INDEX idx_reconciliations_profile_outcome ON stream_reconciliations(profile_id,outcome,created_at); INSERT INTO schema_migrations(version) VALUES (4);")
             .map_err(|e| e.to_string())?;
     }
     transaction.commit().map_err(|e| e.to_string())?;

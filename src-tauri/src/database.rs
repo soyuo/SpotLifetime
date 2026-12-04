@@ -491,7 +491,7 @@ pub async fn import_history_cancellable(
                 .bind(profile_id).bind(&fingerprint).bind(*occurrence - 1).fetch_one(&mut *tx).await.map_err(|e| e.to_string())?
         } else {
             let result = sqlx::query("INSERT INTO streams(profile_id,media_id,ended_at,ms_played,platform,shuffle,skipped,offline,source,status,fingerprint) VALUES(?,?,?,?,?,?,?,?,?,'CONFIRMED',?)")
-                .bind(profile_id).bind(media_id).bind(ended).bind(record.ms_played).bind(&record.platform).bind(record.shuffle).bind(record.skipped).bind(record.offline).bind(source).bind(fingerprint).execute(&mut *tx).await.map_err(|e| e.to_string())?;
+                .bind(profile_id).bind(media_id).bind(&ended).bind(record.ms_played).bind(&record.platform).bind(record.shuffle).bind(record.skipped).bind(record.offline).bind(source).bind(&fingerprint).execute(&mut *tx).await.map_err(|e| e.to_string())?;
             inserted_count += 1;
             result.last_insert_rowid()
         };
@@ -504,6 +504,25 @@ pub async fn import_history_cancellable(
         .execute(&mut *tx)
         .await
         .map_err(|e| e.to_string())?;
+        if let Some(official_id) = sqlx::query_scalar::<_, i64>(
+            "SELECT id FROM streams WHERE profile_id=? AND fingerprint=? ORDER BY id LIMIT 1",
+        )
+        .bind(profile_id)
+        .bind(&fingerprint)
+        .fetch_optional(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?
+        {
+            reconcile_estimated_streams(
+                &mut tx,
+                profile_id,
+                official_id,
+                media_id,
+                &ended,
+                record.ms_played,
+            )
+            .await?;
+        }
     }
     let count = records.len() as i64 + row_errors.len() as i64;
     let error_count = row_errors.len() as i64;
@@ -529,6 +548,62 @@ pub async fn import_history_cancellable(
         errors: error_count,
         skipped: false,
     })
+}
+
+async fn reconcile_estimated_streams(
+    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
+    profile_id: &str,
+    official_id: i64,
+    media_id: i64,
+    ended_at: &str,
+    duration_ms: i64,
+) -> Result<(), String> {
+    let candidates: Vec<(i64, i64, f64)> = sqlx::query_as(
+        "SELECT id, ms_played, ABS((julianday(ended_at)-julianday(?))*86400000) FROM streams WHERE profile_id=? AND media_id=? AND source='LIVE_TRACKER' AND status='ESTIMATED' AND ABS((julianday(ended_at)-julianday(?))*86400000)<=300000 ORDER BY id",
+    )
+    .bind(ended_at)
+    .bind(profile_id)
+    .bind(media_id)
+    .bind(ended_at)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(|error| error.to_string())?;
+    let (outcome, estimated_id) = match candidates.as_slice() {
+        [] => ("UNMATCHED", None),
+        [(id, estimated_ms, time_delta_ms)] => {
+            let close_duration =
+                (estimated_ms - duration_ms).abs() <= (duration_ms.abs() / 10).max(10_000);
+            if close_duration && *time_delta_ms <= 30_000.0 {
+                sqlx::query("UPDATE streams SET status='RECONCILED' WHERE id=?")
+                    .bind(id)
+                    .execute(&mut **tx)
+                    .await
+                    .map_err(|error| error.to_string())?;
+                ("MATCHED", Some(*id))
+            } else {
+                ("POSSIBLE_MATCH", Some(*id))
+            }
+        }
+        candidates => {
+            for (id, _, _) in candidates {
+                sqlx::query("UPDATE streams SET status='CONFLICTED' WHERE id=?")
+                    .bind(id)
+                    .execute(&mut **tx)
+                    .await
+                    .map_err(|error| error.to_string())?;
+            }
+            ("CONFLICT", None)
+        }
+    };
+    sqlx::query("INSERT OR IGNORE INTO stream_reconciliations(profile_id,official_stream_id,estimated_stream_id,outcome) VALUES(?,?,?,?)")
+        .bind(profile_id)
+        .bind(official_id)
+        .bind(estimated_id)
+        .bind(outcome)
+        .execute(&mut **tx)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(())
 }
 
 #[derive(serde::Serialize)]
@@ -1032,6 +1107,17 @@ async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::Error> {
             .execute(&mut *tx)
             .await?;
     }
+    if version < 4 {
+        sqlx::query("CREATE TABLE stream_reconciliations (id INTEGER PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, official_stream_id INTEGER NOT NULL REFERENCES streams(id) ON DELETE CASCADE, estimated_stream_id INTEGER REFERENCES streams(id) ON DELETE SET NULL, outcome TEXT NOT NULL CHECK(outcome IN ('MATCHED','POSSIBLE_MATCH','CONFLICT','UNMATCHED')), created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(official_stream_id))")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("CREATE INDEX idx_reconciliations_profile_outcome ON stream_reconciliations(profile_id,outcome,created_at)")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("INSERT INTO schema_migrations(version) VALUES (4)")
+            .execute(&mut *tx)
+            .await?;
+    }
     tx.commit().await
 }
 
@@ -1335,6 +1421,104 @@ mod tests {
             .await
             .unwrap();
         assert_eq!((imports, files, streams), (0, 0, 0));
+    }
+
+    #[tokio::test]
+    async fn official_history_reconciles_matching_live_estimate() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        migrate(&pool).await.unwrap();
+        sqlx::query("INSERT INTO profiles(id,name) VALUES('p','Profile')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        record_live_estimate(
+            &pool,
+            "p",
+            "spotify:track:match",
+            "Track",
+            "2024-01-02T03:04:00Z",
+            "2024-01-02T03:02:00Z",
+            120_000,
+        )
+        .await
+        .unwrap();
+        let official = r#"[{"ts":"2024-01-02T03:04:00Z","ms_played":120000,"master_metadata_track_name":"Track","master_metadata_album_artist_name":"Artist","spotify_track_uri":"spotify:track:match"}]"#;
+        import_history(&pool, "p", "official.json", official.as_bytes())
+            .await
+            .unwrap();
+        let status: String =
+            sqlx::query_scalar("SELECT status FROM streams WHERE source='LIVE_TRACKER'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        let outcome: String = sqlx::query_scalar("SELECT outcome FROM stream_reconciliations")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(status, "RECONCILED");
+        assert_eq!(outcome, "MATCHED");
+    }
+
+    #[tokio::test]
+    async fn official_history_reports_possible_conflict_and_unmatched_estimates() {
+        let pool = memory_db().await;
+        migrate(&pool).await.unwrap();
+        sqlx::query("INSERT INTO profiles(id,name) VALUES('p','Local')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        record_live_estimate(
+            &pool,
+            "p",
+            "spotify:track:possible",
+            "Possible",
+            "2024-01-02T03:00:00Z",
+            "2024-01-02T02:58:20Z",
+            100_000,
+        )
+        .await
+        .unwrap();
+        for (end, start) in [
+            ("2024-01-02T03:00:00Z", "2024-01-02T02:58:20Z"),
+            ("2024-01-02T03:01:00Z", "2024-01-02T02:59:20Z"),
+        ] {
+            record_live_estimate(
+                &pool,
+                "p",
+                "spotify:track:conflict",
+                "Conflict",
+                end,
+                start,
+                100_000,
+            )
+            .await
+            .unwrap();
+        }
+        let official = r#"[
+            {"ts":"2024-01-02T03:02:00Z","ms_played":100000,"master_metadata_track_name":"Possible","master_metadata_album_artist_name":"Artist","spotify_track_uri":"spotify:track:possible"},
+            {"ts":"2024-01-02T03:00:30Z","ms_played":100000,"master_metadata_track_name":"Conflict","master_metadata_album_artist_name":"Artist","spotify_track_uri":"spotify:track:conflict"},
+            {"ts":"2024-01-02T03:05:00Z","ms_played":100000,"master_metadata_track_name":"Missing","master_metadata_album_artist_name":"Artist","spotify_track_uri":"spotify:track:missing"}
+        ]"#;
+        import_history(&pool, "p", "official.json", official.as_bytes())
+            .await
+            .unwrap();
+        let outcomes: Vec<(String, i64)> =
+            sqlx::query_as("SELECT outcome, COUNT(*) FROM stream_reconciliations GROUP BY outcome")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(outcomes.len(), 3);
+        for expected in ["CONFLICT", "POSSIBLE_MATCH", "UNMATCHED"] {
+            assert!(
+                outcomes
+                    .iter()
+                    .any(|(outcome, count)| outcome == expected && *count == 1)
+            );
+        }
     }
 
     #[tokio::test]
