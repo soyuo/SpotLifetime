@@ -1,3 +1,4 @@
+mod backup;
 mod history;
 use std::{
     collections::HashSet,
@@ -365,6 +366,77 @@ async fn get_spotify_playback(
 }
 
 #[tauri::command]
+async fn get_app_settings(
+    database: tauri::State<'_, sqlx::SqlitePool>,
+) -> Result<database::AppSettings, String> {
+    database::read_app_settings(&database).await
+}
+
+#[tauri::command]
+async fn create_local_backup(
+    path: String,
+    database: tauri::State<'_, sqlx::SqlitePool>,
+    database_path: tauri::State<'_, std::path::PathBuf>,
+) -> Result<(), String> {
+    let settings = database::read_app_settings(&database).await?;
+    let settings = serde_json::to_string(&settings).map_err(|e| e.to_string())?;
+    let source = database_path.inner().clone();
+    let archive = tokio::task::spawn_blocking(move || backup::create(&source, &settings))
+        .await
+        .map_err(|e| e.to_string())??;
+    std::fs::write(path, archive).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+async fn restore_local_backup(
+    path: String,
+    database: tauri::State<'_, sqlx::SqlitePool>,
+    database_path: tauri::State<'_, std::path::PathBuf>,
+) -> Result<database::AppSettings, String> {
+    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+    let target = database_path.inner().clone();
+    let settings = tokio::task::spawn_blocking(move || backup::restore(&target, &bytes))
+        .await
+        .map_err(|e| e.to_string())??;
+    let settings: database::AppSettings =
+        serde_json::from_str(&settings).map_err(|e| e.to_string())?;
+    for (key, value) in [
+        ("theme", settings.theme.as_str()),
+        ("time-format", settings.time_format.as_str()),
+        ("listening-unit", settings.listening_unit.as_str()),
+        ("language", settings.language.as_str()),
+        ("spotify-client-id", settings.spotify_client_id.as_str()),
+        (
+            "spotify-live-tracking",
+            if settings.spotify_live_tracking {
+                "true"
+            } else {
+                "false"
+            },
+        ),
+    ] {
+        database::write_app_setting(&database, key, value).await?;
+    }
+    Ok(settings)
+}
+
+#[tauri::command]
+async fn set_app_setting(
+    database: tauri::State<'_, sqlx::SqlitePool>,
+    key: String,
+    value: String,
+) -> Result<(), String> {
+    database::write_app_setting(&database, &key, &value).await
+}
+
+#[tauri::command]
+async fn check_database_integrity(
+    database: tauri::State<'_, sqlx::SqlitePool>,
+) -> Result<String, String> {
+    database::integrity_check(&database).await
+}
+
+#[tauri::command]
 async fn list_local_profiles(
     database: tauri::State<'_, sqlx::SqlitePool>,
 ) -> Result<Vec<database::LocalProfile>, String> {
@@ -496,12 +568,14 @@ pub fn run() {
             let app_data = app.path().app_data_dir()?;
             std::fs::create_dir_all(&app_data)?;
             let database_path = app_data.join("spotlifetime.sqlite");
+            let managed_database_path = database_path.clone();
             let database =
                 tauri::async_runtime::block_on(
                     async move { database::connect(&database_path).await },
                 )?;
             tauri::async_runtime::block_on(sqlx::query("INSERT OR IGNORE INTO profiles(id,name) VALUES('default','My listening history')").execute(&database))?;
             app.manage(database);
+            app.manage(managed_database_path);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -520,7 +594,12 @@ pub fn run() {
             connect_spotify,
             disconnect_spotify,
             get_spotify_playback
-            ,list_local_profiles,
+            ,get_app_settings,
+            set_app_setting,
+            check_database_integrity,
+            create_local_backup,
+            restore_local_backup,
+            list_local_profiles,
             create_local_profile,
             rename_local_profile,
             delete_local_profile,
