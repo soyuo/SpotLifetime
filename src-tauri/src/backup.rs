@@ -8,6 +8,31 @@ use std::{
 };
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 
+pub fn migrate_legacy_database(legacy_path: &Path, current_path: &Path) -> Result<bool, String> {
+    if current_path.exists() || !legacy_path.exists() {
+        return Ok(false);
+    }
+
+    let temporary_path = current_path.with_extension("sqlite.migrating");
+    if temporary_path.exists() {
+        fs::remove_file(&temporary_path).map_err(|error| error.to_string())?;
+    }
+    let result = (|| {
+        let source = Connection::open(legacy_path).map_err(|error| error.to_string())?;
+        let mut target = Connection::open(&temporary_path).map_err(|error| error.to_string())?;
+        Backup::new(&source, &mut target)
+            .map_err(|error| error.to_string())?
+            .run_to_completion(100, std::time::Duration::from_millis(10), None)
+            .map_err(|error| error.to_string())?;
+        drop(target);
+        fs::rename(&temporary_path, current_path).map_err(|error| error.to_string())
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(&temporary_path);
+    }
+    result.map(|()| true)
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Manifest {
@@ -342,5 +367,30 @@ mod tests {
         let mut tampered = archive.clone();
         tampered.truncate(tampered.len() / 2);
         assert!(validate(&tampered).is_err());
+    }
+
+    #[test]
+    fn legacy_database_migrates_once_with_sqlite_backup() {
+        let directory = tempfile::tempdir().unwrap();
+        let legacy = directory.path().join("old/spotlifetime.sqlite");
+        let current = directory.path().join("new/spotlifetime.sqlite");
+        fs::create_dir_all(legacy.parent().unwrap()).unwrap();
+        fs::create_dir_all(current.parent().unwrap()).unwrap();
+        let source = Connection::open(&legacy).unwrap();
+        source
+            .execute_batch(
+                "CREATE TABLE preserved(value TEXT); INSERT INTO preserved VALUES ('history');",
+            )
+            .unwrap();
+        drop(source);
+
+        assert!(migrate_legacy_database(&legacy, &current).unwrap());
+        let migrated = Connection::open(&current).unwrap();
+        let value: String = migrated
+            .query_row("SELECT value FROM preserved", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(value, "history");
+        assert!(legacy.exists());
+        assert!(!migrate_legacy_database(&legacy, &current).unwrap());
     }
 }
