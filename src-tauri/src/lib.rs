@@ -158,6 +158,17 @@ async fn get_advanced_analytics(
 }
 
 #[tauri::command]
+async fn get_replay_summary(
+    database: tauri::State<'_, sqlx::SqlitePool>,
+    profile_id: String,
+    period: String,
+    year: Option<i32>,
+    month: Option<u32>,
+) -> Result<database::ReplaySummary, String> {
+    database::replay_summary(&database, &profile_id, &period, year, month).await
+}
+
+#[tauri::command]
 async fn get_period_totals(
     database: tauri::State<'_, sqlx::SqlitePool>,
     profile_id: String,
@@ -310,6 +321,7 @@ pub fn run() {
             get_listening_statistics,
             get_top_tracks,
             get_advanced_analytics,
+            get_replay_summary,
             get_period_totals,
             get_top_artists,
             get_top_albums
