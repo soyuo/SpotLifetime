@@ -17,6 +17,10 @@ function App() {
   const [step, setStep] = useState(0);
   const [showLibrary, setShowLibrary] = useState(false);
   const [status, setStatus] = useState("");
+  const [spotifyClientId, setSpotifyClientId] = useState(() => localStorage.getItem("spotify-client-id") ?? "");
+  const [spotifyBusy, setSpotifyBusy] = useState(false);
+  const [trackingEnabled, setTrackingEnabled] = useState(() => localStorage.getItem("spotify-live-tracking") === "true");
+  const [spotifyPlayback, setSpotifyPlayback] = useState<{ isPlaying: boolean; title: string | null; artist: string | null } | null>(null);
   const [taskId, setTaskId] = useState<string | null>(null);
   const [progress, setProgress] = useState(0);
   const [theme, setTheme] = useState(() => localStorage.getItem("appearance") ?? "dark");
@@ -45,6 +49,43 @@ function App() {
   ];
   const current = steps[step];
   if (showLibrary) return <Library />;
+
+  async function connectSpotify() {
+    if (!isTauri() || !spotifyClientId.trim()) {
+      setStatus("Enter your Spotify app client ID in the desktop app.");
+      return;
+    }
+    setSpotifyBusy(true);
+    setStatus("Waiting for Spotify authorization…");
+    try {
+      await invoke("connect_spotify", { clientId: spotifyClientId.trim() });
+      setStatus("Spotify connected. Live listening capture is not enabled yet.");
+    } catch (error) {
+      setStatus(String(error));
+    } finally {
+      setSpotifyBusy(false);
+    }
+  }
+
+  async function checkSpotifyPlayback() {
+    try {
+      const playback = await invoke<{ isPlaying: boolean; title: string | null; artist: string | null } | null>("get_spotify_playback", { clientId: spotifyClientId.trim() });
+      setSpotifyPlayback(playback);
+      setStatus(playback ? (playback.isPlaying ? "Spotify is playing." : "Spotify is paused.") : "No active Spotify playback.");
+    } catch (error) {
+      setStatus(String(error));
+    }
+  }
+
+  useEffect(() => {
+    if (!trackingEnabled || !isTauri()) return;
+    const poll = () => invoke("get_spotify_playback", { clientId: spotifyClientId.trim() })
+      .then((playback) => setSpotifyPlayback(playback as { isPlaying: boolean; title: string | null; artist: string | null } | null))
+      .catch((error) => setStatus(String(error)));
+    void poll();
+    const timer = window.setInterval(poll, 30_000);
+    return () => window.clearInterval(timer);
+  }, [trackingEnabled, spotifyClientId]);
 
   async function importHistory() {
     if (!isTauri()) {
@@ -82,7 +123,7 @@ function App() {
         {step === 2 && <div className="import-box"><p>Select a Spotify Extended Streaming History JSON or ZIP file. Data is imported only into your local database.</p><button type="button" className="primary" onClick={importHistory}>Choose history file</button><button type="button" onClick={() => setStep(5)}>Continue without importing</button>{status && <p role="status">{status}</p>}</div>}
         {step === 3 && <div className="import-box"><p role="status">{status || "Preparing import…"}</p><progress max="100" value={progress} aria-label="Import progress" /><button type="button" onClick={() => taskId && invoke("cancel_history_import", { taskId })}>Cancel import</button></div>}
         {step === 4 && <div className="import-box"><strong>Import summary</strong><p>{importResult ? `${importResult.inserted} records saved · ${importResult.errors} invalid rows skipped` : status || "No history file imported yet."}</p></div>}
-        {step === 5 && <div className="import-box"><p>Live tracking is optional. You can set it up later; the offline library works without connecting an account.</p></div>}
+        {step === 5 && <div className="import-box"><p>Live tracking is optional. Your local library works without connecting an account.</p><p>Create a Spotify Developer app and register a 127.0.0.1 loopback redirect to use this feature. <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">Open Spotify Developer Dashboard</a></p><label>Spotify app client ID<input value={spotifyClientId} onChange={(event) => { setSpotifyClientId(event.target.value); localStorage.setItem("spotify-client-id", event.target.value); }} autoComplete="off" /></label><button type="button" onClick={connectSpotify} disabled={spotifyBusy}>{spotifyBusy ? "Waiting for authorization…" : "Connect Spotify"}</button><button type="button" onClick={checkSpotifyPlayback}>Check current playback</button><button type="button" onClick={() => invoke("disconnect_spotify").then(() => setStatus("Spotify disconnected; saved tokens removed."), (error) => setStatus(String(error)))}>Disconnect</button><label><input type="checkbox" checked={trackingEnabled} onChange={(event) => { setTrackingEnabled(event.target.checked); localStorage.setItem("spotify-live-tracking", String(event.target.checked)); }} /> Enable optional 30-second playback tracking</label><p>Captured intervals are marked estimated and are excluded from confirmed listening totals.</p>{spotifyPlayback && <p>Now playing: {spotifyPlayback.title ?? "Unknown track"} — {spotifyPlayback.artist ?? "Unknown artist"}</p>}{status && <p role="status">{status}</p>}</div>}
         <div className="welcome-copy"><h1>{current.title}</h1><p>{current.description}</p></div>
         {step !== 2 && step !== 3 && <PrimaryButton onClick={() => step < steps.length - 1 ? setStep(step + 1) : setShowLibrary(true)}>{current.action}</PrimaryButton>}
       </section>

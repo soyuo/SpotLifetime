@@ -5,6 +5,13 @@ use std::{
 };
 use tauri::{Emitter, Manager};
 
+struct PlaybackSample {
+    uri: String,
+    progress_ms: u64,
+    sampled_at: std::time::Instant,
+}
+static LAST_SPOTIFY_SAMPLE: OnceLock<Mutex<Option<PlaybackSample>>> = OnceLock::new();
+
 fn history_payload(path: &str, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
     if !path.to_ascii_lowercase().ends_with(".zip") {
         return Ok(bytes);
@@ -32,6 +39,7 @@ fn history_payload(path: &str, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
 }
 
 mod database;
+mod spotify_auth;
 
 #[cfg(test)]
 mod archive_tests {
@@ -279,6 +287,123 @@ fn cancel_history_import(task_id: String) {
         .insert(task_id);
 }
 
+#[tauri::command]
+async fn connect_spotify(app: tauri::AppHandle, client_id: String) -> Result<(), String> {
+    spotify_auth::connect(client_id, app).await
+}
+
+#[tauri::command]
+fn disconnect_spotify() -> Result<(), String> {
+    spotify_auth::disconnect()
+}
+
+#[tauri::command]
+async fn get_spotify_playback(
+    client_id: String,
+    database: tauri::State<'_, sqlx::SqlitePool>,
+) -> Result<Option<spotify_auth::CurrentPlayback>, String> {
+    let playback = spotify_auth::current_playback(&client_id).await?;
+    let current = playback
+        .as_ref()
+        .filter(|p| {
+            p.is_playing
+                && p.uri
+                    .as_deref()
+                    .is_some_and(|uri| uri.starts_with("spotify:track:"))
+        })
+        .and_then(|p| Some((p.uri.clone()?, p.progress_ms?)));
+    let previous = {
+        let mut last = LAST_SPOTIFY_SAMPLE
+            .get_or_init(|| Mutex::new(None))
+            .lock()
+            .map_err(|e| e.to_string())?;
+        let old = last.take();
+        if let Some((uri, progress_ms)) = current.as_ref() {
+            *last = Some(PlaybackSample {
+                uri: uri.clone(),
+                progress_ms: *progress_ms,
+                sampled_at: std::time::Instant::now(),
+            });
+        }
+        old
+    };
+    if let (Some(previous), Some(now)) = (previous, current.as_ref()) {
+        if previous.uri == now.0 && now.1 > previous.progress_ms {
+            let observed = estimated_interval_ms(
+                &previous.uri,
+                previous.progress_ms,
+                &now.0,
+                now.1,
+                previous.sampled_at.elapsed().as_millis() as u64,
+            );
+            if let Some(observed) = observed {
+                let ended = time::OffsetDateTime::now_utc();
+                let started = ended - time::Duration::milliseconds(observed as i64);
+                let ended = ended
+                    .format(&time::format_description::well_known::Rfc3339)
+                    .map_err(|e| e.to_string())?;
+                let started = started
+                    .format(&time::format_description::well_known::Rfc3339)
+                    .map_err(|e| e.to_string())?;
+                database::record_live_estimate(
+                    &database,
+                    "default",
+                    &now.0,
+                    playback
+                        .as_ref()
+                        .and_then(|p| p.title.as_deref())
+                        .unwrap_or("Unknown track"),
+                    &ended,
+                    &started,
+                    observed,
+                )
+                .await?;
+            }
+        }
+    }
+    Ok(playback)
+}
+
+fn estimated_interval_ms(
+    previous_uri: &str,
+    previous_progress: u64,
+    current_uri: &str,
+    current_progress: u64,
+    elapsed_ms: u64,
+) -> Option<u64> {
+    if previous_uri != current_uri {
+        return None;
+    }
+    let progress_delta = current_progress.checked_sub(previous_progress)?;
+    let estimated = progress_delta.min(elapsed_ms.min(60_000));
+    (estimated > 0).then_some(estimated)
+}
+
+#[cfg(test)]
+mod live_tracking_tests {
+    use super::estimated_interval_ms;
+
+    #[test]
+    fn estimates_only_same_track_progress_and_caps_long_poll_gaps() {
+        assert_eq!(
+            estimated_interval_ms("track", 100, "track", 30_100, 31_000),
+            Some(30_000)
+        );
+        assert_eq!(
+            estimated_interval_ms("track", 100, "track", 90_100, 120_000),
+            Some(60_000)
+        );
+        assert_eq!(
+            estimated_interval_ms("track", 100, "other", 20_100, 30_000),
+            None
+        );
+        assert_eq!(
+            estimated_interval_ms("track", 100, "track", 90, 30_000),
+            None
+        );
+    }
+}
+
 #[derive(serde::Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct ImportProgress<'a> {
@@ -326,7 +451,10 @@ pub fn run() {
             get_top_artists,
             get_top_albums
             ,search_library,
-            get_history_page
+            get_history_page,
+            connect_spotify,
+            disconnect_spotify,
+            get_spotify_playback
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
