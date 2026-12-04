@@ -1362,11 +1362,13 @@ mod tests {
         let defaults = read_app_settings(&pool).await.unwrap();
         assert_eq!(defaults.theme, "dark");
         write_app_setting(&pool, "theme", "light").await.unwrap();
+        write_app_setting(&pool, "language", "ko").await.unwrap();
         write_app_setting(&pool, "close-to-tray", "true")
             .await
             .unwrap();
         let settings = read_app_settings(&pool).await.unwrap();
         assert_eq!(settings.theme, "light");
+        assert_eq!(settings.language, "ko");
         assert!(settings.close_to_tray);
         assert!(
             write_app_setting(&pool, "spotify-token", "secret")
