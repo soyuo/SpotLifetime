@@ -48,7 +48,6 @@ function App() {
     { title: <>You're all set.</>, description: "Your private listening history is ready on this device.", action: "Open SpotLifetime" },
   ];
   const current = steps[step];
-  if (showLibrary) return <Library />;
 
   async function connectSpotify() {
     if (!isTauri() || !spotifyClientId.trim()) {
@@ -112,6 +111,8 @@ function App() {
       setTaskId(null);
     }
   }
+
+  if (showLibrary) return <Library />;
 
   return (
     <main className={`onboarding theme-${theme}`}>

@@ -1,5 +1,157 @@
 use sqlx::{SqlitePool, sqlite::SqlitePoolOptions};
 
+#[derive(serde::Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalProfile {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(serde::Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct ManagedImport {
+    pub id: String,
+    pub filename: String,
+    pub imported_at: String,
+    pub record_count: i64,
+    pub error_count: i64,
+}
+
+#[derive(serde::Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportedStream {
+    pub ended_at: String,
+    pub ms_played: i64,
+    pub title: Option<String>,
+    pub artist: Option<String>,
+    pub album: Option<String>,
+    pub platform: Option<String>,
+    pub skipped: Option<bool>,
+    pub shuffle: Option<bool>,
+    pub offline: Option<bool>,
+    pub status: String,
+    pub source: String,
+}
+
+pub async fn list_profiles(pool: &SqlitePool) -> Result<Vec<LocalProfile>, String> {
+    sqlx::query_as("SELECT id,name FROM profiles ORDER BY created_at,id")
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+pub async fn create_profile(pool: &SqlitePool, id: &str, name: &str) -> Result<(), String> {
+    let name = name.trim();
+    if name.is_empty() || name.len() > 80 {
+        return Err("Profile name must contain 1–80 characters.".into());
+    }
+    sqlx::query("INSERT INTO profiles(id,name) VALUES(?,?)")
+        .bind(id)
+        .bind(name)
+        .execute(pool)
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+pub async fn rename_profile(pool: &SqlitePool, id: &str, name: &str) -> Result<(), String> {
+    let name = name.trim();
+    if name.is_empty() || name.len() > 80 {
+        return Err("Profile name must contain 1–80 characters.".into());
+    }
+    let result = sqlx::query("UPDATE profiles SET name=?,updated_at=CURRENT_TIMESTAMP WHERE id=?")
+        .bind(name)
+        .bind(id)
+        .execute(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    if result.rows_affected() == 0 {
+        return Err("Profile not found.".into());
+    }
+    Ok(())
+}
+
+pub async fn delete_profile(pool: &SqlitePool, id: &str) -> Result<(), String> {
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    let profile_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM profiles")
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+    let exists: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM profiles WHERE id=?)")
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+    if !exists {
+        return Err("Profile not found.".into());
+    }
+    if profile_count <= 1 {
+        return Err("At least one local profile must remain.".into());
+    }
+    sqlx::query("DELETE FROM streams WHERE profile_id=?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+    sqlx::query("DELETE FROM imports WHERE profile_id=?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+    sqlx::query("DELETE FROM profiles WHERE id=?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+    tx.commit().await.map_err(|e| e.to_string())
+}
+
+pub async fn export_profile(
+    pool: &SqlitePool,
+    profile_id: &str,
+) -> Result<Vec<ExportedStream>, String> {
+    sqlx::query_as("SELECT s.ended_at,s.ms_played,m.title,(SELECT group_concat(a.name, ', ') FROM media_artists ma JOIN artists a ON a.id=ma.artist_id WHERE ma.media_id=m.id ORDER BY ma.credit_order) AS artist,al.name AS album,s.platform,s.skipped,s.shuffle,s.offline,s.status,s.source FROM streams s JOIN media_items m ON m.id=s.media_id LEFT JOIN albums al ON al.id=m.album_id WHERE s.profile_id=? ORDER BY s.ended_at,s.id")
+        .bind(profile_id).fetch_all(pool).await.map_err(|e| e.to_string())
+}
+
+pub async fn list_imports(
+    pool: &SqlitePool,
+    profile_id: &str,
+) -> Result<Vec<ManagedImport>, String> {
+    sqlx::query_as("SELECT i.id,ifile.filename,COALESCE(i.completed_at,i.started_at) AS imported_at,ifile.processed_count AS record_count,i.error_count FROM imports i JOIN import_files ifile ON ifile.import_id=i.id WHERE i.profile_id=? ORDER BY i.started_at DESC,ifile.filename")
+        .bind(profile_id).fetch_all(pool).await.map_err(|e| e.to_string())
+}
+
+pub async fn delete_import_file(
+    pool: &SqlitePool,
+    profile_id: &str,
+    import_id: &str,
+    filename: &str,
+) -> Result<(), String> {
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    let file_id: String = sqlx::query_scalar("SELECT f.id FROM imports i JOIN import_files f ON f.import_id=i.id WHERE i.id=? AND i.profile_id=? AND f.filename=?")
+        .bind(import_id).bind(profile_id).bind(filename).fetch_optional(&mut *tx).await.map_err(|e| e.to_string())?
+        .ok_or("Import file not found in this profile.")?;
+    let stream_ids: Vec<i64> =
+        sqlx::query_scalar("SELECT stream_id FROM stream_imports WHERE import_file_id=?")
+            .bind(&file_id)
+            .fetch_all(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+    sqlx::query("DELETE FROM import_files WHERE id=?")
+        .bind(&file_id)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+    for stream_id in stream_ids {
+        sqlx::query("DELETE FROM streams WHERE id=? AND NOT EXISTS(SELECT 1 FROM stream_imports WHERE stream_id=?)")
+            .bind(stream_id).bind(stream_id).execute(&mut *tx).await.map_err(|e| e.to_string())?;
+    }
+    sqlx::query("DELETE FROM imports WHERE id=? AND profile_id=? AND NOT EXISTS(SELECT 1 FROM import_files WHERE import_id=?)")
+        .bind(import_id).bind(profile_id).bind(import_id).execute(&mut *tx).await.map_err(|e| e.to_string())?;
+    tx.commit().await.map_err(|e| e.to_string())
+}
+
 pub async fn record_live_estimate(
     pool: &SqlitePool,
     profile_id: &str,
@@ -759,6 +911,71 @@ mod tests {
         sqlx::query("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
             .execute(&pool).await.unwrap();
         pool
+    }
+
+    #[tokio::test]
+    async fn export_is_profile_scoped_and_import_file_deletion_keeps_shared_streams() {
+        let pool = memory_db().await;
+        migrate(&pool).await.unwrap();
+        sqlx::query("INSERT INTO profiles(id,name) VALUES ('p1','One'),('p2','Two')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let media_id: i64 = sqlx::query_scalar("INSERT INTO media_items(identity_key,media_type,title) VALUES ('track','MUSIC','Track') RETURNING id")
+            .fetch_one(&pool).await.unwrap();
+        let first_stream: i64 = sqlx::query_scalar("INSERT INTO streams(profile_id,media_id,ended_at,ms_played,source,status,fingerprint) VALUES ('p1',?,'2025-01-01T00:00:00Z',60000,'SPOTIFY_EXTENDED_EXPORT','CONFIRMED','one') RETURNING id")
+            .bind(media_id).fetch_one(&pool).await.unwrap();
+        sqlx::query("INSERT INTO streams(profile_id,media_id,ended_at,ms_played,source,status,fingerprint) VALUES ('p2',?,'2025-01-02T00:00:00Z',90000,'SPOTIFY_EXTENDED_EXPORT','CONFIRMED','two')")
+            .bind(media_id).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO imports(id,profile_id,source,status) VALUES ('i1','p1','SPOTIFY_EXTENDED_EXPORT','COMPLETED'),('i2','p1','SPOTIFY_EXTENDED_EXPORT','COMPLETED')")
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO import_files(id,import_id,filename,sha256,file_size,status) VALUES ('f1','i1','one.json','h1',1,'COMPLETED'),('f2','i2','two.json','h2',1,'COMPLETED')")
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO stream_imports(stream_id,import_file_id,occurrence_index) VALUES (?, 'f1',0),(?,'f2',0)")
+            .bind(first_stream).bind(first_stream).execute(&pool).await.unwrap();
+
+        let exported = export_profile(&pool, "p1").await.unwrap();
+        assert_eq!(exported.len(), 1);
+        assert_eq!(exported[0].title.as_deref(), Some("Track"));
+        assert_eq!(export_profile(&pool, "p2").await.unwrap().len(), 1);
+        delete_import_file(&pool, "p1", "i1", "one.json")
+            .await
+            .unwrap();
+        let remaining_links: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM stream_imports WHERE stream_id=?")
+                .bind(first_stream)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(remaining_links, 1);
+        let remaining_streams: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM streams WHERE id=?")
+            .bind(first_stream)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(remaining_streams, 1);
+        delete_import_file(&pool, "p1", "i2", "two.json")
+            .await
+            .unwrap();
+        let deleted_streams: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM streams WHERE id=?")
+            .bind(first_stream)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(deleted_streams, 0);
+    }
+
+    #[tokio::test]
+    async fn profile_deletion_removes_only_selected_profiles_and_preserves_one_profile() {
+        let pool = memory_db().await;
+        migrate(&pool).await.unwrap();
+        create_profile(&pool, "p1", " Primary ").await.unwrap();
+        create_profile(&pool, "p2", "Secondary").await.unwrap();
+        rename_profile(&pool, "p2", "Renamed").await.unwrap();
+        assert_eq!(list_profiles(&pool).await.unwrap()[1].name, "Renamed");
+        delete_profile(&pool, "p2").await.unwrap();
+        assert_eq!(list_profiles(&pool).await.unwrap().len(), 1);
+        assert!(delete_profile(&pool, "p1").await.is_err());
     }
 
     #[tokio::test]
