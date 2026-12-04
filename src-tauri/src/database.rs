@@ -264,6 +264,152 @@ pub struct PeriodTotal {
 
 #[derive(Debug, serde::Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct AnalyticsBucket {
+    pub label: String,
+    pub plays: i64,
+    pub listening_ms: i64,
+}
+
+#[derive(Debug, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AdvancedAnalytics {
+    pub total_ms: i64,
+    pub average_daily_ms: i64,
+    pub previous_period_ms: i64,
+    pub skip_rate_percent: i64,
+    pub by_hour: Vec<AnalyticsBucket>,
+    pub by_weekday: Vec<AnalyticsBucket>,
+    pub by_platform: Vec<AnalyticsBucket>,
+    pub by_weekday_hour: Vec<AnalyticsBucket>,
+    pub track_rank_trends: Vec<TrackRankTrend>,
+}
+
+#[derive(Debug, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct TrackRankTrend {
+    pub title: String,
+    pub current_rank: Option<i64>,
+    pub previous_rank: Option<i64>,
+}
+
+pub async fn advanced_analytics(
+    pool: &SqlitePool,
+    profile_id: &str,
+    start_inclusive: &str,
+    end_exclusive: &str,
+) -> Result<AdvancedAnalytics, String> {
+    let base = "FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status='CONFIRMED' AND m.media_type='MUSIC'";
+    let total_sql =
+        format!("SELECT COALESCE(SUM(s.ms_played),0) {base} AND s.ended_at>=? AND s.ended_at<?");
+    let total_ms: i64 = sqlx::query_scalar(&total_sql)
+        .bind(profile_id)
+        .bind(start_inclusive)
+        .bind(end_exclusive)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    let days = (time::OffsetDateTime::parse(
+        end_exclusive,
+        &time::format_description::well_known::Rfc3339,
+    )
+    .map_err(|e| e.to_string())?
+        - time::OffsetDateTime::parse(
+            start_inclusive,
+            &time::format_description::well_known::Rfc3339,
+        )
+        .map_err(|e| e.to_string())?)
+    .whole_days()
+    .max(1);
+    let previous_start = (time::OffsetDateTime::parse(
+        start_inclusive,
+        &time::format_description::well_known::Rfc3339,
+    )
+    .map_err(|e| e.to_string())?
+        - time::Duration::days(days))
+    .format(&time::format_description::well_known::Rfc3339)
+    .map_err(|e| e.to_string())?;
+    let previous_period_ms: i64 = sqlx::query_scalar(&total_sql)
+        .bind(profile_id)
+        .bind(&previous_start)
+        .bind(start_inclusive)
+        .fetch_one(pool)
+        .await
+        .map_err(|e| e.to_string())?;
+    let count_sql = format!("SELECT COUNT(*) {base} AND s.ended_at>=? AND s.ended_at<?");
+    let (all_plays, skipped): (i64,i64) = sqlx::query_as(&format!("SELECT COUNT(*),SUM(CASE WHEN s.skipped=1 THEN 1 ELSE 0 END) {base} AND s.ended_at>=? AND s.ended_at<?")).bind(profile_id).bind(start_inclusive).bind(end_exclusive).fetch_one(pool).await.map_err(|e|e.to_string())?;
+    let _ = count_sql;
+    async fn buckets(
+        pool: &SqlitePool,
+        sql: &str,
+        profile: &str,
+        start: &str,
+        end: &str,
+    ) -> Result<Vec<AnalyticsBucket>, String> {
+        sqlx::query_as::<_, (String, i64, i64)>(sql)
+            .bind(profile)
+            .bind(start)
+            .bind(end)
+            .fetch_all(pool)
+            .await
+            .map(|rows| {
+                rows.into_iter()
+                    .map(|(label, plays, listening_ms)| AnalyticsBucket {
+                        label,
+                        plays,
+                        listening_ms,
+                    })
+                    .collect()
+            })
+            .map_err(|e| e.to_string())
+    }
+    let by_hour = buckets(pool,&format!("SELECT strftime('%H',s.ended_at),COUNT(*),COALESCE(SUM(s.ms_played),0) {base} AND s.ended_at>=? AND s.ended_at<? GROUP BY 1 ORDER BY 1"),profile_id,start_inclusive,end_exclusive).await?;
+    let by_weekday = buckets(pool,&format!("SELECT strftime('%w',s.ended_at),COUNT(*),COALESCE(SUM(s.ms_played),0) {base} AND s.ended_at>=? AND s.ended_at<? GROUP BY 1 ORDER BY 1"),profile_id,start_inclusive,end_exclusive).await?;
+    let by_platform = buckets(pool,&format!("SELECT COALESCE(s.platform,'Unknown'),COUNT(*),COALESCE(SUM(s.ms_played),0) {base} AND s.ended_at>=? AND s.ended_at<? GROUP BY 1 ORDER BY 2 DESC,1"),profile_id,start_inclusive,end_exclusive).await?;
+    let by_weekday_hour = buckets(pool,&format!("SELECT strftime('%w',s.ended_at)||'-'||strftime('%H',s.ended_at),COUNT(*),SUM(s.ms_played) {base} AND s.ended_at>=? AND s.ended_at<? GROUP BY 1 ORDER BY 1"),profile_id,start_inclusive,end_exclusive).await?;
+    let current = top_tracks(pool, profile_id, start_inclusive, end_exclusive, 10).await?;
+    let previous = top_tracks(pool, profile_id, &previous_start, start_inclusive, 10).await?;
+    let mut track_rank_trends = Vec::new();
+    for (index, track) in current.iter().enumerate() {
+        let previous_rank = previous
+            .iter()
+            .position(|item| item.media_id == track.media_id)
+            .map(|rank| rank as i64 + 1);
+        track_rank_trends.push(TrackRankTrend {
+            title: track.title.clone(),
+            current_rank: Some(index as i64 + 1),
+            previous_rank,
+        });
+    }
+    for (index, track) in previous
+        .iter()
+        .enumerate()
+        .filter(|(_, track)| !current.iter().any(|item| item.media_id == track.media_id))
+    {
+        track_rank_trends.push(TrackRankTrend {
+            title: track.title.clone(),
+            current_rank: None,
+            previous_rank: Some(index as i64 + 1),
+        });
+    }
+    Ok(AdvancedAnalytics {
+        total_ms,
+        average_daily_ms: total_ms / days,
+        previous_period_ms,
+        skip_rate_percent: if all_plays == 0 {
+            0
+        } else {
+            skipped * 100 / all_plays
+        },
+        by_hour,
+        by_weekday,
+        by_platform,
+        by_weekday_hour,
+        track_rank_trends,
+    })
+}
+
+#[derive(Debug, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct LibraryItem {
     pub media_id: i64,
     pub title: String,
@@ -789,8 +935,8 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
-        import_history(&pool, "p", "history.json", br#"[{"ts":"2024-01-02T03:04:05Z","ms_played":10000,"platform":"Android","spotify_track_uri":"spotify:track:a","master_metadata_track_name":"Amber"},{"ts":"2024-02-02T03:04:05Z","ms_played":20000,"platform":"Web Player","spotify_track_uri":"spotify:track:b","master_metadata_track_name":"Blue"}]"#).await.unwrap();
-        import_history(&pool, "other", "other.json", br#"[{"ts":"2024-02-02T03:04:05Z","ms_played":30000,"platform":"Android","spotify_track_uri":"spotify:track:c","master_metadata_track_name":"Amber"}]"#).await.unwrap();
+        import_history(&pool, "p", "history.json", br#"[{"ts":"2024-01-02T03:04:05Z","ms_played":10000,"platform":"Android","spotify_track_uri":"spotify:track:x","master_metadata_track_name":"X","spotify_track_uri":"spotify:track:a","master_metadata_track_name":"Amber"},{"ts":"2024-02-02T03:04:05Z","ms_played":20000,"platform":"Web Player","spotify_track_uri":"spotify:track:y","master_metadata_track_name":"Y","spotify_track_uri":"spotify:track:b","master_metadata_track_name":"Blue"}]"#).await.unwrap();
+        import_history(&pool, "other", "other.json", br#"[{"ts":"2024-02-02T03:04:05Z","ms_played":30000,"platform":"Android","spotify_track_uri":"spotify:track:x","master_metadata_track_name":"X","spotify_track_uri":"spotify:track:c","master_metadata_track_name":"Amber"}]"#).await.unwrap();
         let rows = history_page(
             &pool,
             "p",
@@ -916,5 +1062,64 @@ mod tests {
             .await
             .unwrap();
         assert_eq!((imports, streams), (0, 0));
+    }
+
+    #[tokio::test]
+    async fn advanced_analytics_aggregates_confirmed_music_in_profile_and_range() {
+        let pool = memory_db().await;
+        migrate(&pool).await.unwrap();
+        sqlx::query("INSERT INTO profiles(id,name) VALUES('p','Local'),('q','Other')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        import_history(&pool,"p","analytics.json",br#"[{"ts":"2024-01-02T03:04:05Z","ms_played":120000,"skipped":true,"platform":"Android","spotify_track_uri":"spotify:track:x","master_metadata_track_name":"X"},{"ts":"2024-01-02T03:10:05Z","ms_played":180000,"skipped":false,"platform":"Android","spotify_track_uri":"spotify:track:x","master_metadata_track_name":"X"},{"ts":"2024-02-02T03:10:05Z","ms_played":90000,"skipped":false,"platform":"Web Player","spotify_track_uri":"spotify:track:y","master_metadata_track_name":"Y"}]"#).await.unwrap();
+        import_history(
+            &pool,
+            "q",
+            "other.json",
+            br#"[{"ts":"2024-01-02T03:04:05Z","ms_played":60000,"platform":"iOS","spotify_track_uri":"spotify:track:z","master_metadata_track_name":"Z"}]"#,
+        )
+        .await
+        .unwrap();
+        let result = advanced_analytics(&pool, "p", "2024-01-02T00:00:00Z", "2024-01-03T00:00:00Z")
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                result.total_ms,
+                result.average_daily_ms,
+                result.previous_period_ms,
+                result.skip_rate_percent
+            ),
+            (300_000, 300_000, 0, 50)
+        );
+        assert_eq!(
+            result.by_hour,
+            vec![AnalyticsBucket {
+                label: "03".into(),
+                plays: 2,
+                listening_ms: 300_000
+            }]
+        );
+        assert_eq!(
+            result.by_weekday,
+            vec![AnalyticsBucket {
+                label: "2".into(),
+                plays: 2,
+                listening_ms: 300_000
+            }]
+        );
+        assert_eq!(
+            result.by_platform,
+            vec![AnalyticsBucket {
+                label: "Android".into(),
+                plays: 2,
+                listening_ms: 300_000
+            }]
+        );
+        assert_eq!(result.by_weekday_hour.len(), 1);
+        assert_eq!(result.track_rank_trends.len(), 1);
+        assert_eq!(result.track_rank_trends[0].current_rank, Some(1));
+        assert_eq!(result.track_rank_trends[0].previous_rank, None);
     }
 }

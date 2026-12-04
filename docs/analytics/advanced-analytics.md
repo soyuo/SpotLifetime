@@ -1,0 +1,5 @@
+﻿# Advanced analytics metrics
+
+All metrics are computed from local SQLite data for one profile and a half-open UTC interval (`startInclusive <= endedAt < endExclusive`). Only confirmed music streams contribute; estimated records remain separate and are not included in listening duration, patterns, platform buckets, or rankings. Skip rate is the percentage of confirmed music plays marked skipped; records without a skip flag count in the denominator.
+
+Daily average divides total confirmed listening milliseconds by the number of whole UTC days in the requested interval, with a minimum denominator of one. The comparison uses the immediately preceding interval of equal duration. Hour and weekday buckets use UTC (`00`–`23`; Sunday=`0`). The heatmap series combines weekday and UTC hour. Platform buckets use `Unknown` when absent. Track ranks order by play count/listening total according to the existing library ranking query; rank movement compares the current top ten with the preceding interval, with missing rank meaning the track was outside that top ten.
