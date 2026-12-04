@@ -1266,6 +1266,8 @@ mod tests {
         let mut aggregate_ms = Vec::new();
         let mut search_ms = Vec::new();
         let mut page_ms = Vec::new();
+        let mut deep_page_ms = Vec::new();
+        let mut deep_page_offset = 0;
         for _ in 0..5 {
             let started = Instant::now();
             let statistics = listening_statistics(&pool, "benchmark", 30_000)
@@ -1273,6 +1275,7 @@ mod tests {
                 .unwrap();
             statistics_ms.push(started.elapsed().as_millis() as u64);
             assert_eq!(statistics.total_records, expected);
+            deep_page_offset = statistics.unique_tracks.saturating_sub(100).max(0);
 
             let started = Instant::now();
             let analytics = advanced_analytics(
@@ -1308,6 +1311,21 @@ mod tests {
             .unwrap();
             page_ms.push(started.elapsed().as_millis() as u64);
             assert_eq!(page.len(), 100);
+
+            let started = Instant::now();
+            let deep_page = search_library(
+                &pool,
+                "benchmark",
+                "tracks",
+                "",
+                "listening",
+                100,
+                deep_page_offset,
+            )
+            .await
+            .unwrap();
+            deep_page_ms.push(started.elapsed().as_millis() as u64);
+            assert_eq!(deep_page.len(), 100);
         }
 
         println!(
@@ -1320,6 +1338,9 @@ mod tests {
                 "aggregateMs": aggregate_ms,
                 "searchMs": search_ms,
                 "pageMs": page_ms,
+                "pageOffset": expected / 100,
+                "deepPageMs": deep_page_ms,
+                "deepPageOffset": deep_page_offset,
                 "databasePath": database_path.display().to_string(),
             })
         );
