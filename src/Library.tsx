@@ -1,8 +1,9 @@
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import Replay from "./Replay";
 
-type Kind = "tracks" | "artists" | "albums" | "history" | "analytics";
+type Kind = "tracks" | "artists" | "albums" | "history" | "analytics" | "replay";
 type Item = { mediaId?: number; streamId?: number; title: string; plays?: number; listeningMs?: number; endedAt?: string; artist?: string | null; msPlayed?: number; platform?: string | null; skipped?: boolean | null };
 type Analytics = { totalMs: number; averageDailyMs: number; previousPeriodMs: number; skipRatePercent: number; byHour: {label:string;plays:number;listeningMs:number}[]; byWeekday: {label:string;plays:number;listeningMs:number}[]; byPlatform: {label:string;plays:number;listeningMs:number}[]; byWeekdayHour: {label:string;plays:number;listeningMs:number}[]; trackRankTrends: {title:string;currentRank:number|null;previousRank:number|null}[] };
 
@@ -35,13 +36,14 @@ export default function Library() {
       if (kind === "history") return invoke<Item[]>("get_history_page", { profileId: "default", search, platform: platform || null, startInclusive: start ? `${start}T00:00:00Z` : null, endExclusive: endOfSelectedDayExclusive(end), newestFirst: true, limit: 50, offset: page * 50 });
       return invoke<Item[]>("search_library", { profileId: "default", kind, search, orderBy: sort, limit: 50, offset: page * 50 });
     },
-    enabled: kind !== "analytics",
+    enabled: kind !== "analytics" && kind !== "replay",
   });
   const title = kind === "history" ? "Listening History" : kind === "analytics" ? "Analytics" : kind[0].toUpperCase() + kind.slice(1);
   return <div className="app-shell">
     <aside className="sidebar"><div className="shell-brand"><span className="brand-mark">♫</span> SpotLifetime</div>
       <div className="nav-label">YOUR LIBRARY</div>
       <button className={`nav-item ${kind === "analytics" ? "active" : ""}`} onClick={() => setKind("analytics")}>Analytics</button>
+      <button className={`nav-item ${kind === "replay" ? "active" : ""}`} onClick={() => setKind("replay")}>Replay</button>
       {(["tracks", "artists", "albums", "history"] as const).map(item => <button key={item} className={`nav-item ${kind === item ? "active" : ""}`} onClick={() => { setKind(item); setPage(0); }}><span aria-hidden="true">{item === "tracks" ? "♫" : item === "artists" ? "◉" : item === "albums" ? "▣" : "◷"}</span>{item === "history" ? "History" : item[0].toUpperCase() + item.slice(1)}</button>)}
       <div className="sidebar-foot">Local library<br/><span>Stored on this device</span></div>
     </aside>
@@ -51,6 +53,7 @@ export default function Library() {
         {result.data && result.data.length > 0 && <div className="pagination"><span>Showing {page*50+1}–{page*50+result.data.length}</span><div><button disabled={page===0} onClick={()=>setPage(page-1)}>Previous</button><button disabled={result.data.length<50} onClick={()=>setPage(page+1)}>Next</button></div></div>}
       </section>
       {kind === "analytics" && <AnalyticsPanel />}
+      {kind === "replay" && <Replay />}
     </main>
   </div>;
 }

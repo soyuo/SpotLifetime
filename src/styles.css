@@ -13,3 +13,12 @@
 .analytics-card > strong { display: block; margin-top: 12px; font-size: 28px; }
 .analytics-card h2 { margin: 0 0 14px; font-size: 16px; }
 .analytics-card p { display: flex; justify-content: space-between; gap: 12px; color: #b3b3b3; }
+.replay-content { padding: 32px; }
+.replay-selectors { display: flex; gap: 10px; }
+.replay-selectors select { border: 1px solid #343434; background: #202020; color: #fff; border-radius: 8px; padding: 10px 14px; }
+.replay-story { max-width: 720px; min-height: 380px; margin: 38px auto 24px; padding: 48px; border-radius: 24px; background: radial-gradient(ellipse at 90% 15%, #176d3c, #183824 35%, #171717 75%); display: flex; flex-direction: column; justify-content: center; }
+.replay-story > span { color: #1ed760; font-size: 13px; font-weight: 700; letter-spacing: .14em; }
+.replay-story h2 { max-width: 560px; font-size: 42px; margin: 26px 0; }
+.replay-story > strong { font-size: 54px; }
+.replay-story p { color: #ddd; }
+.replay-content > .primary { display: block; margin: auto; }

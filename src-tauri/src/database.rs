@@ -286,6 +286,63 @@ pub struct AdvancedAnalytics {
 
 #[derive(Debug, serde::Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct ReplaySummary {
+    pub period: String,
+    pub total_ms: i64,
+    pub play_count: i64,
+    pub skipped_count: i64,
+    pub track_count: i64,
+    pub top_track: Option<String>,
+}
+
+pub async fn replay_summary(
+    pool: &SqlitePool,
+    profile_id: &str,
+    period: &str,
+    year: Option<i32>,
+    month: Option<u32>,
+) -> Result<ReplaySummary, String> {
+    let (start, end) = match period {
+        "lifetime" => (
+            "0000-01-01T00:00:00Z".to_string(),
+            "9999-12-31T23:59:59Z".to_string(),
+        ),
+        "year" => {
+            let y = year.ok_or("year is required")?;
+            (
+                format!("{y:04}-01-01T00:00:00Z"),
+                format!("{:04}-01-01T00:00:00Z", y + 1),
+            )
+        }
+        "month" => {
+            let y = year.ok_or("year is required")?;
+            let m = month
+                .filter(|m| (1..=12).contains(m))
+                .ok_or("month must be between 1 and 12")?;
+            let next = if m == 12 { (y + 1, 1) } else { (y, m + 1) };
+            (
+                format!("{y:04}-{m:02}-01T00:00:00Z"),
+                format!("{:04}-{:02}-01T00:00:00Z", next.0, next.1),
+            )
+        }
+        _ => return Err("period must be lifetime, year, or month".into()),
+    };
+    let row = sqlx::query_as::<_, (i64, i64, i64, i64)>("SELECT COALESCE(SUM(s.ms_played),0),COUNT(*),SUM(CASE WHEN s.skipped=1 THEN 1 ELSE 0 END),COUNT(DISTINCT m.id) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status='CONFIRMED' AND m.media_type='MUSIC' AND s.ended_at>=? AND s.ended_at<?")
+        .bind(profile_id).bind(&start).bind(&end).fetch_one(pool).await.map_err(|e| e.to_string())?;
+    let top_track = sqlx::query_scalar::<_, String>("SELECT m.title FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status='CONFIRMED' AND m.media_type='MUSIC' AND s.ended_at>=? AND s.ended_at<? GROUP BY m.id ORDER BY SUM(s.ms_played) DESC,m.title LIMIT 1")
+        .bind(profile_id).bind(&start).bind(&end).fetch_optional(pool).await.map_err(|e| e.to_string())?;
+    Ok(ReplaySummary {
+        period: period.into(),
+        total_ms: row.0,
+        play_count: row.1,
+        skipped_count: row.2,
+        track_count: row.3,
+        top_track,
+    })
+}
+
+#[derive(Debug, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct TrackRankTrend {
     pub title: String,
     pub current_rank: Option<i64>,
@@ -1121,5 +1178,48 @@ mod tests {
         assert_eq!(result.track_rank_trends.len(), 1);
         assert_eq!(result.track_rank_trends[0].current_rank, Some(1));
         assert_eq!(result.track_rank_trends[0].previous_rank, None);
+    }
+
+    #[tokio::test]
+    async fn replay_summary_selects_lifetime_year_and_month_and_scopes_profile() {
+        let pool = memory_db().await;
+        migrate(&pool).await.unwrap();
+        sqlx::query("INSERT INTO profiles(id,name) VALUES('p','Local'),('q','Other')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let rows = br#"[{"ts":"2024-01-15T03:04:05Z","ms_played":120000,"skipped":true,"spotify_track_uri":"spotify:track:x","master_metadata_track_name":"X"},{"ts":"2024-02-15T03:04:05Z","ms_played":180000,"spotify_track_uri":"spotify:track:y","master_metadata_track_name":"Y"}]"#;
+        import_history(&pool, "p", "replay.json", rows)
+            .await
+            .unwrap();
+        let jan = replay_summary(&pool, "p", "month", Some(2024), Some(1))
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                jan.total_ms,
+                jan.play_count,
+                jan.skipped_count,
+                jan.track_count,
+                jan.top_track.as_deref()
+            ),
+            (120000, 1, 1, 1, Some("X"))
+        );
+        let year = replay_summary(&pool, "p", "year", Some(2024), None)
+            .await
+            .unwrap();
+        assert_eq!(
+            (year.total_ms, year.play_count, year.track_count),
+            (300000, 2, 2)
+        );
+        let life_other = replay_summary(&pool, "q", "lifetime", None, None)
+            .await
+            .unwrap();
+        assert_eq!(life_other.play_count, 0);
+        assert!(
+            replay_summary(&pool, "p", "month", Some(2024), Some(13))
+                .await
+                .is_err()
+        );
     }
 }
