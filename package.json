@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc && vite build",
+    "desktop:build": "tauri build --bundles nsis,msi",
     "preview": "vite preview",
     "tauri": "tauri",
     "check": "tsc --noEmit"
