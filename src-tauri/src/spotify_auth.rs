@@ -45,6 +45,21 @@ pub fn authorization_request(client_id: &str, port: u16) -> Result<Authorization
     })
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, serde::Serialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum TrackerState {
+    Disabled,
+    Disconnected,
+    Idle,
+    Playing,
+    Paused,
+    Seeking,
+    SwitchingTrack,
+    Offline,
+    RateLimited,
+    Error,
+}
+
 #[derive(Deserialize, serde::Serialize)]
 struct TokenResponse {
     access_token: String,
@@ -159,30 +174,81 @@ pub fn disconnect() -> Result<(), String> {
 #[derive(Deserialize, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CurrentPlayback {
+    pub state: TrackerState,
     pub is_playing: bool,
     pub progress_ms: Option<u64>,
     pub title: Option<String>,
     pub artist: Option<String>,
     pub uri: Option<String>,
+    pub device_id: Option<String>,
 }
 
-#[derive(Deserialize)]
+fn retry_after_seconds(header: Option<&str>) -> u64 {
+    header
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(60)
+        .clamp(1, 900)
+}
+
+#[derive(Deserialize, Debug)]
 struct PlaybackApiResponse {
     is_playing: bool,
     progress_ms: Option<u64>,
     item: Option<PlaybackItem>,
+    device: Option<PlaybackDevice>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Debug)]
+struct PlaybackDevice {
+    id: Option<String>,
+}
+
+#[derive(Deserialize, Debug)]
 struct PlaybackItem {
     name: String,
     artists: Vec<PlaybackArtist>,
     uri: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Debug)]
 struct PlaybackArtist {
     name: String,
+}
+
+async fn fetch_playback_response(
+    endpoint: &str,
+    access_token: &str,
+) -> Result<Option<PlaybackApiResponse>, String> {
+    let response = reqwest::Client::new()
+        .get(endpoint)
+        .bearer_auth(access_token)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if response.status() == reqwest::StatusCode::NO_CONTENT {
+        return Ok(None);
+    }
+    if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        let retry_after = retry_after_seconds(
+            response
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|value| value.to_str().ok()),
+        );
+        return Err(format!(
+            "Spotify API rate limited; retry after {retry_after} seconds."
+        ));
+    }
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+        return Err("Spotify authorization expired; reconnect your account.".into());
+    }
+    let playback = response
+        .error_for_status()
+        .map_err(|e| e.to_string())?
+        .json()
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(Some(playback))
 }
 
 pub async fn current_playback(client_id: &str) -> Result<Option<CurrentPlayback>, String> {
@@ -222,23 +288,23 @@ pub async fn current_playback(client_id: &str) -> Result<Option<CurrentPlayback>
             .set_password(&serde_json::to_string(&stored).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?;
     }
-    let response = reqwest::Client::new()
-        .get("https://api.spotify.com/v1/me/player")
-        .bearer_auth(stored.access_token)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?;
-    if response.status() == reqwest::StatusCode::NO_CONTENT {
+    let playback =
+        fetch_playback_response("https://api.spotify.com/v1/me/player", &stored.access_token)
+            .await?;
+    let Some(playback) = playback else {
         return Ok(None);
-    }
-    let playback: PlaybackApiResponse = response
-        .error_for_status()
-        .map_err(|e| e.to_string())?
-        .json()
-        .await
-        .map_err(|e| e.to_string())?;
+    };
+    let state = if playback.item.is_none() {
+        TrackerState::Idle
+    } else if playback.is_playing {
+        TrackerState::Playing
+    } else {
+        TrackerState::Paused
+    };
     let item = playback.item;
+    let device_id = playback.device.and_then(|device| device.id);
     Ok(Some(CurrentPlayback {
+        state,
         is_playing: playback.is_playing,
         progress_ms: playback.progress_ms,
         title: item.as_ref().map(|item| item.name.clone()),
@@ -250,6 +316,7 @@ pub async fn current_playback(client_id: &str) -> Result<Option<CurrentPlayback>
                 .join(", ")
         }),
         uri: item.map(|item| item.uri),
+        device_id,
     }))
 }
 
@@ -294,6 +361,60 @@ fn base64_url(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    async fn mock_playback_server(status: &str, headers: &str, body: &str) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let response = format!(
+            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n{headers}\r\n{body}",
+            body.len()
+        );
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0; 1024];
+            let _ = stream.read(&mut request).await;
+            stream.write_all(response.as_bytes()).await.unwrap();
+        });
+        format!("http://{address}/v1/me/player")
+    }
+
+    #[tokio::test]
+    async fn mocked_playback_api_returns_track_and_device() {
+        let endpoint = mock_playback_server(
+            "200 OK",
+            "Content-Type: application/json\r\n",
+            r#"{"is_playing":true,"progress_ms":12000,"item":{"name":"Track","artists":[{"name":"Artist"}],"uri":"spotify:track:one"},"device":{"id":"device-1"}}"#,
+        )
+        .await;
+        let response = fetch_playback_response(&endpoint, "token")
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(response.is_playing);
+        assert_eq!(response.progress_ms, Some(12_000));
+        assert_eq!(response.item.unwrap().uri, "spotify:track:one");
+        assert_eq!(response.device.unwrap().id.as_deref(), Some("device-1"));
+    }
+
+    #[tokio::test]
+    async fn mocked_playback_api_honors_rate_limit_and_no_content() {
+        let endpoint =
+            mock_playback_server("429 Too Many Requests", "Retry-After: 25\r\n", "").await;
+        assert_eq!(
+            fetch_playback_response(&endpoint, "token")
+                .await
+                .unwrap_err(),
+            "Spotify API rate limited; retry after 25 seconds."
+        );
+        let endpoint = mock_playback_server("204 No Content", "", "").await;
+        assert!(
+            fetch_playback_response(&endpoint, "token")
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
 
     #[test]
     fn creates_pkce_request_for_registered_loopback_redirect() {
@@ -316,5 +437,13 @@ mod tests {
     fn requires_public_client_id() {
         assert!(authorization_request(" ", 43129).is_err());
         assert!(authorization_request("id&scope=admin", 43129).is_err());
+    }
+
+    #[test]
+    fn retry_after_is_bounded_and_defaults_when_missing() {
+        assert_eq!(retry_after_seconds(Some("45")), 45);
+        assert_eq!(retry_after_seconds(Some("9999")), 900);
+        assert_eq!(retry_after_seconds(Some("invalid")), 60);
+        assert_eq!(retry_after_seconds(None), 60);
     }
 }

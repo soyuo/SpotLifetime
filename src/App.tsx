@@ -20,7 +20,7 @@ function App() {
   const [spotifyClientId, setSpotifyClientId] = useState(() => localStorage.getItem("spotify-client-id") ?? "");
   const [spotifyBusy, setSpotifyBusy] = useState(false);
   const [trackingEnabled, setTrackingEnabled] = useState(() => localStorage.getItem("spotify-live-tracking") === "true");
-  const [spotifyPlayback, setSpotifyPlayback] = useState<{ isPlaying: boolean; title: string | null; artist: string | null } | null>(null);
+  const [spotifyPlayback, setSpotifyPlayback] = useState<{ state: string; isPlaying: boolean; title: string | null; artist: string | null } | null>(null);
   const [taskId, setTaskId] = useState<string | null>(null);
   const [progress, setProgress] = useState(0);
   const [theme, setTheme] = useState(() => localStorage.getItem("appearance") ?? "dark");
@@ -87,7 +87,7 @@ function App() {
 
   async function checkSpotifyPlayback() {
     try {
-      const playback = await invoke<{ isPlaying: boolean; title: string | null; artist: string | null } | null>("get_spotify_playback", { clientId: spotifyClientId.trim() });
+      const playback = await invoke<{ state: string; isPlaying: boolean; title: string | null; artist: string | null } | null>("get_spotify_playback", { clientId: spotifyClientId.trim() });
       setSpotifyPlayback(playback);
       setStatus(playback ? (playback.isPlaying ? "Spotify is playing." : "Spotify is paused.") : "No active Spotify playback.");
     } catch (error) {
@@ -97,12 +97,24 @@ function App() {
 
   useEffect(() => {
     if (!trackingEnabled || !isTauri()) return;
-    const poll = () => invoke("get_spotify_playback", { clientId: spotifyClientId.trim() })
-      .then((playback) => setSpotifyPlayback(playback as { isPlaying: boolean; title: string | null; artist: string | null } | null))
-      .catch((error) => setStatus(String(error)));
+    let cancelled = false;
+    let timer = 0;
+    const poll = async () => {
+      let delay = 120_000;
+      try {
+        const playback = await invoke<{ state: string; isPlaying: boolean; title: string | null; artist: string | null } | null>("get_spotify_playback", { clientId: spotifyClientId.trim() });
+        setSpotifyPlayback(playback);
+        delay = playback?.isPlaying ? 30_000 : 120_000;
+      } catch (error) {
+        const message = String(error);
+        setStatus(message);
+        const retryAfter = message.match(/retry after (\d+) seconds/i);
+        if (retryAfter) delay = Number(retryAfter[1]) * 1_000;
+      }
+      if (!cancelled) timer = window.setTimeout(poll, delay);
+    };
     void poll();
-    const timer = window.setInterval(poll, 30_000);
-    return () => window.clearInterval(timer);
+    return () => { cancelled = true; window.clearTimeout(timer); };
   }, [trackingEnabled, spotifyClientId]);
 
   async function importHistory() {
@@ -131,6 +143,8 @@ function App() {
     }
   }
 
+  const trackerState = !trackingEnabled ? "DISABLED" : /rate limited/i.test(status) ? "RATE_LIMITED" : /reconnect|not connected/i.test(status) ? "DISCONNECTED" : /network|failed to fetch|timed out/i.test(status) ? "OFFLINE" : spotifyPlayback?.state ?? "IDLE";
+
   if (showLibrary) return <Library />;
 
   return (
@@ -143,7 +157,7 @@ function App() {
         {step === 2 && <div className="import-box"><p>Select a Spotify Extended Streaming History JSON or ZIP file. Data is imported only into your local database.</p><button type="button" className="primary" onClick={importHistory}>Choose history file</button><button type="button" onClick={() => setStep(5)}>Continue without importing</button>{status && <p role="status">{status}</p>}</div>}
         {step === 3 && <div className="import-box"><p role="status">{status || "Preparing import…"}</p><progress max="100" value={progress} aria-label="Import progress" /><button type="button" onClick={() => taskId && invoke("cancel_history_import", { taskId })}>Cancel import</button></div>}
         {step === 4 && <div className="import-box"><strong>Import summary</strong><p>{importResult ? `${importResult.inserted} records saved · ${importResult.errors} invalid rows skipped` : status || "No history file imported yet."}</p></div>}
-        {step === 5 && <div className="import-box"><p>Live tracking is optional. Your local library works without connecting an account.</p><p>Create a Spotify Developer app and register a 127.0.0.1 loopback redirect to use this feature. <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">Open Spotify Developer Dashboard</a></p><label>Spotify app client ID<input value={spotifyClientId} onChange={(event) => { setSpotifyClientId(event.target.value); persistSetting("spotify-client-id", event.target.value); }} autoComplete="off" /></label><button type="button" onClick={connectSpotify} disabled={spotifyBusy}>{spotifyBusy ? "Waiting for authorization…" : "Connect Spotify"}</button><button type="button" onClick={checkSpotifyPlayback}>Check current playback</button><button type="button" onClick={() => invoke("disconnect_spotify").then(() => setStatus("Spotify disconnected; saved tokens removed."), (error) => setStatus(String(error)))}>Disconnect</button><label><input type="checkbox" checked={trackingEnabled} onChange={(event) => { setTrackingEnabled(event.target.checked); persistSetting("spotify-live-tracking", String(event.target.checked)); }} /> Enable optional 30-second playback tracking</label><p>Captured intervals are marked estimated and are excluded from confirmed listening totals.</p>{spotifyPlayback && <p>Now playing: {spotifyPlayback.title ?? "Unknown track"} — {spotifyPlayback.artist ?? "Unknown artist"}</p>}{status && <p role="status">{status}</p>}</div>}
+        {step === 5 && <div className="import-box spotify-connect"><p>Live tracking is optional. Your local library works without connecting an account.</p><p>Create a Spotify Developer app and register a 127.0.0.1 loopback redirect to use this feature. <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">Open Spotify Developer Dashboard</a></p><label>Spotify app client ID<input value={spotifyClientId} onChange={(event) => { setSpotifyClientId(event.target.value); persistSetting("spotify-client-id", event.target.value); }} autoComplete="off" /></label><div className="spotify-actions"><button type="button" onClick={connectSpotify} disabled={spotifyBusy}>{spotifyBusy ? "Waiting for authorization…" : "Connect Spotify"}</button><button type="button" onClick={checkSpotifyPlayback}>Check current playback</button><button type="button" onClick={() => invoke("disconnect_spotify").then(() => setStatus("Spotify disconnected; saved tokens removed."), (error) => setStatus(String(error)))}>Disconnect</button></div><label><input type="checkbox" checked={trackingEnabled} onChange={(event) => { setTrackingEnabled(event.target.checked); persistSetting("spotify-live-tracking", String(event.target.checked)); }} /> Enable optional 30-second playback tracking</label><p>Tracker state: {trackerState}</p><p>Captured intervals are marked estimated and are excluded from confirmed listening totals.</p>{spotifyPlayback && <p>Now playing: {spotifyPlayback.title ?? "Unknown track"} — {spotifyPlayback.artist ?? "Unknown artist"}</p>}{status && <p role="status">{status}</p>}</div>}
         <div className="welcome-copy"><h1>{current.title}</h1><p>{current.description}</p></div>
         {step !== 2 && step !== 3 && <PrimaryButton onClick={() => step < steps.length - 1 ? setStep(step + 1) : setShowLibrary(true)}>{current.action}</PrimaryButton>}
       </section>
