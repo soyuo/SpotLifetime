@@ -166,6 +166,13 @@ pub struct CurrentPlayback {
     pub uri: Option<String>,
 }
 
+fn retry_after_seconds(header: Option<&str>) -> u64 {
+    header
+        .and_then(|value| value.parse::<u64>().ok())
+        .unwrap_or(60)
+        .clamp(1, 900)
+}
+
 #[derive(Deserialize)]
 struct PlaybackApiResponse {
     is_playing: bool,
@@ -230,6 +237,20 @@ pub async fn current_playback(client_id: &str) -> Result<Option<CurrentPlayback>
         .map_err(|e| e.to_string())?;
     if response.status() == reqwest::StatusCode::NO_CONTENT {
         return Ok(None);
+    }
+    if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        let retry_after = retry_after_seconds(
+            response
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|value| value.to_str().ok()),
+        );
+        return Err(format!(
+            "Spotify API rate limited; retry after {retry_after} seconds."
+        ));
+    }
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+        return Err("Spotify authorization expired; reconnect your account.".into());
     }
     let playback: PlaybackApiResponse = response
         .error_for_status()
@@ -316,5 +337,13 @@ mod tests {
     fn requires_public_client_id() {
         assert!(authorization_request(" ", 43129).is_err());
         assert!(authorization_request("id&scope=admin", 43129).is_err());
+    }
+
+    #[test]
+    fn retry_after_is_bounded_and_defaults_when_missing() {
+        assert_eq!(retry_after_seconds(Some("45")), 45);
+        assert_eq!(retry_after_seconds(Some("9999")), 900);
+        assert_eq!(retry_after_seconds(Some("invalid")), 60);
+        assert_eq!(retry_after_seconds(None), 60);
     }
 }

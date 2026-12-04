@@ -106,7 +106,10 @@ function App() {
         setSpotifyPlayback(playback);
         delay = playback?.isPlaying ? 30_000 : 120_000;
       } catch (error) {
-        setStatus(String(error));
+        const message = String(error);
+        setStatus(message);
+        const retryAfter = message.match(/retry after (\d+) seconds/i);
+        if (retryAfter) delay = Number(retryAfter[1]) * 1_000;
       }
       if (!cancelled) timer = window.setTimeout(poll, delay);
     };
