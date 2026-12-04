@@ -1,0 +1,93 @@
+import { useState } from "react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { invoke, isTauri } from "@tauri-apps/api/core";
+import { save } from "@tauri-apps/plugin-dialog";
+
+type Profile = { id: string; name: string };
+type ImportFile = { id: string; filename: string; importedAt: string; recordCount: number; errorCount: number };
+
+export default function DataManagement({ profileId, onProfileChange }: { profileId: string; onProfileChange: (id: string) => void }) {
+  const client = useQueryClient();
+  const profiles = useQuery({ queryKey: ["local-profiles"], queryFn: () => isTauri() ? invoke<Profile[]>("list_local_profiles") : Promise.reject(new Error("Open SpotLifetime to manage local data.")) });
+  const imports = useQuery({ queryKey: ["profile-imports", profileId], queryFn: () => invoke<ImportFile[]>("list_profile_imports", { profileId }), enabled: isTauri() });
+  const [newName, setNewName] = useState("");
+  const [rename, setRename] = useState("");
+  const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  async function createProfile() {
+    setBusy(true);
+    try {
+      const id = crypto.randomUUID();
+      await invoke("create_local_profile", { profileId: id, name: newName });
+      await client.invalidateQueries({ queryKey: ["local-profiles"] });
+      onProfileChange(id);
+      setNewName("");
+      setMessage("Profile created.");
+    } catch (error) { setMessage(String(error)); }
+    finally { setBusy(false); }
+  }
+
+  async function saveExport() {
+    const path = await save({ defaultPath: "spotlifetime-history.json", filters: [{ name: "JSON", extensions: ["json"] }] });
+    if (!path) return;
+    setBusy(true);
+    try {
+      const count = await invoke<number>("export_profile_history", { profileId, path });
+      setMessage(`Exported ${count.toLocaleString()} records to the selected local file.`);
+    } catch (error) { setMessage(String(error)); }
+    finally { setBusy(false); }
+  }
+
+  async function removeImport(file: ImportFile) {
+    if (!window.confirm(`Remove import “${file.filename}”? Records shared with another import will be kept.`)) return;
+    setBusy(true);
+    try {
+      await invoke("delete_profile_import_file", { profileId, importId: file.id, filename: file.filename });
+      await client.invalidateQueries({ queryKey: ["profile-imports", profileId] });
+      await client.invalidateQueries({ queryKey: ["library"] });
+      setMessage("Import removed. Records still referenced by another import were retained.");
+    } catch (error) { setMessage(String(error)); }
+    finally { setBusy(false); }
+  }
+
+  async function changeProfileName() {
+    setBusy(true);
+    try {
+      await invoke("rename_local_profile", { profileId, name: rename });
+      await client.invalidateQueries({ queryKey: ["local-profiles"] });
+      setRename("");
+      setMessage("Profile name updated.");
+    } catch (error) { setMessage(String(error)); }
+    finally { setBusy(false); }
+  }
+
+  async function removeProfile() {
+    const selected = profiles.data?.find((profile) => profile.id === profileId);
+    if (!selected || !window.confirm(`Delete profile “${selected.name}” and all of its local history? This cannot be undone.`)) return;
+    setBusy(true);
+    try {
+      await invoke("delete_local_profile", { profileId });
+      await client.invalidateQueries({ queryKey: ["local-profiles"] });
+      const remaining = profiles.data?.find((profile) => profile.id !== profileId);
+      if (remaining) onProfileChange(remaining.id);
+      setMessage("Profile and its local records deleted.");
+    } catch (error) { setMessage(String(error)); }
+    finally { setBusy(false); }
+  }
+
+  return <section className="library-content data-management">
+    <header className="content-heading"><div><span className="eyebrow">LOCAL DATA</span><h1>Profiles &amp; privacy</h1><p>Manage history stored on this device. Nothing is uploaded.</p></div></header>
+    {!isTauri() && <div className="empty-state">Open SpotLifetime to manage local data.</div>}
+    {isTauri() && <>
+      {profiles.isLoading && <div role="status" className="empty-state">Loading profiles…</div>}
+      {profiles.isError && <div role="alert" className="empty-state">{String(profiles.error)} <button onClick={() => void profiles.refetch()}>Retry</button></div>}
+      {profiles.data && <>
+        <div className="management-card"><h2>Active profile</h2><label>Profile<select value={profileId} onChange={(event) => onProfileChange(event.target.value)}>{profiles.data.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}</select></label><label>Rename profile<input value={rename} onChange={(event) => setRename(event.target.value)} maxLength={80}/></label><button disabled={busy || !rename.trim()} onClick={() => void changeProfileName()}>Save name</button><button className="danger-button" disabled={busy || profiles.data.length < 2} onClick={() => void removeProfile()}>Delete profile and history</button><div className="management-divider"/><h2>Create profile</h2><label>Profile name<input value={newName} onChange={(event) => setNewName(event.target.value)} maxLength={80}/></label><button disabled={busy || !newName.trim()} onClick={() => void createProfile()}>Create profile</button></div>
+        <div className="management-card"><h2>Local backup</h2><p>Export this profile’s play history, including estimated records and source/status fields, as JSON.</p><button disabled={busy} onClick={() => void saveExport()}>Export profile history</button></div>
+        <div className="management-card"><h2>Imported files</h2>{imports.isLoading && <p role="status">Loading imported files…</p>}{imports.isError && <p role="alert">{String(imports.error)} <button onClick={() => void imports.refetch()}>Retry</button></p>}{imports.data?.length === 0 && <p>No imported files for this profile.</p>}{imports.data?.map((file) => <div className="managed-import" key={`${file.id}:${file.filename}`}><div><strong>{file.filename}</strong><small>{new Date(file.importedAt).toLocaleString()} · {file.recordCount.toLocaleString()} records · {file.errorCount} errors</small></div><button className="danger-button" disabled={busy} onClick={() => void removeImport(file)}>Remove</button></div>)}</div>
+      </>}
+    </>}
+    {message && <p role="status" className="management-message">{message}</p>}
+  </section>;
+}

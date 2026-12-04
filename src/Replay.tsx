@@ -4,14 +4,14 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 
 type Summary = { period: string; totalMs: number; playCount: number; skippedCount: number; trackCount: number; topTrack: string | null };
 
-export default function Replay() {
+export default function Replay({ profileId = "default" }: { profileId?: string }) {
   const today = new Date();
   const [period, setPeriod] = useState("year");
   const [year, setYear] = useState(today.getUTCFullYear());
   const [month, setMonth] = useState(today.getUTCMonth() + 1);
   const summary = useQuery({ queryKey: ["replay", period, year, month], queryFn: () => {
     if (!isTauri()) throw new Error("Open SpotLifetime to create a recap from local history.");
-    return invoke<Summary>("get_replay_summary", { profileId: "default", period, year: period === "lifetime" ? null : year, month: period === "month" ? month : null });
+    return invoke<Summary>("get_replay_summary", { profileId, period, year: period === "lifetime" ? null : year, month: period === "month" ? month : null });
   } });
 
   function exportImage() {

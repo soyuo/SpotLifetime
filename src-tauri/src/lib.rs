@@ -364,6 +364,71 @@ async fn get_spotify_playback(
     Ok(playback)
 }
 
+#[tauri::command]
+async fn list_local_profiles(
+    database: tauri::State<'_, sqlx::SqlitePool>,
+) -> Result<Vec<database::LocalProfile>, String> {
+    database::list_profiles(&database).await
+}
+
+#[tauri::command]
+async fn create_local_profile(
+    database: tauri::State<'_, sqlx::SqlitePool>,
+    profile_id: String,
+    name: String,
+) -> Result<(), String> {
+    database::create_profile(&database, &profile_id, &name).await
+}
+
+#[tauri::command]
+async fn rename_local_profile(
+    database: tauri::State<'_, sqlx::SqlitePool>,
+    profile_id: String,
+    name: String,
+) -> Result<(), String> {
+    database::rename_profile(&database, &profile_id, &name).await
+}
+
+#[tauri::command]
+async fn delete_local_profile(
+    database: tauri::State<'_, sqlx::SqlitePool>,
+    profile_id: String,
+) -> Result<(), String> {
+    database::delete_profile(&database, &profile_id).await
+}
+
+#[tauri::command]
+async fn list_profile_imports(
+    database: tauri::State<'_, sqlx::SqlitePool>,
+    profile_id: String,
+) -> Result<Vec<database::ManagedImport>, String> {
+    database::list_imports(&database, &profile_id).await
+}
+
+#[tauri::command]
+async fn delete_profile_import_file(
+    database: tauri::State<'_, sqlx::SqlitePool>,
+    profile_id: String,
+    import_id: String,
+    filename: String,
+) -> Result<(), String> {
+    database::delete_import_file(&database, &profile_id, &import_id, &filename).await
+}
+
+#[tauri::command]
+async fn export_profile_history(
+    database: tauri::State<'_, sqlx::SqlitePool>,
+    profile_id: String,
+    path: String,
+) -> Result<u64, String> {
+    let records = database::export_profile(&database, &profile_id).await?;
+    let bytes = serde_json::to_vec_pretty(&records).map_err(|e| e.to_string())?;
+    tokio::fs::write(path, &bytes)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(records.len() as u64)
+}
+
 fn estimated_interval_ms(
     previous_uri: &str,
     previous_progress: u64,
@@ -455,6 +520,13 @@ pub fn run() {
             connect_spotify,
             disconnect_spotify,
             get_spotify_playback
+            ,list_local_profiles,
+            create_local_profile,
+            rename_local_profile,
+            delete_local_profile,
+            list_profile_imports,
+            delete_profile_import_file,
+            export_profile_history
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

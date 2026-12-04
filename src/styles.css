@@ -22,3 +22,18 @@
 .replay-story > strong { font-size: 54px; }
 .replay-story p { color: #ddd; }
 .replay-content > .primary { display: block; margin: auto; }
+
+
+.data-management { max-width: 920px; }
+.management-card { display: grid; gap: 14px; margin: 20px 0; padding: 24px; border: 1px solid #333333; border-radius: 12px; background: #1b1b1b; }
+.management-card h2 { margin: 0; font-size: 18px; }
+.management-card p { color: #a7a7a7; }
+.management-card label { display: grid; gap: 8px; color: #a7a7a7; }
+.management-card input, .management-card select { min-height: 40px; padding: 8px 12px; border: 1px solid #333333; border-radius: 8px; background: #121212; color: #ffffff; }
+.management-card button { justify-self: start; }
+.management-divider { height: 1px; margin: 4px 0; background: #333333; }
+.managed-import { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px 0; border-top: 1px solid #333333; }
+.managed-import div { display: grid; gap: 6px; min-width: 0; }
+.managed-import small { color: #a7a7a7; }
+.danger-button { color: #ff7d7d !important; }
+.management-message { padding: 12px 16px; border-radius: 8px; background: #1b1b1b; }
