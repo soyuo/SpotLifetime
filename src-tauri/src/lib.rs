@@ -634,6 +634,15 @@ pub fn run() {
             let app_data = app.path().app_data_dir()?;
             std::fs::create_dir_all(&app_data)?;
             let database_path = app_data.join("spotlifetime.sqlite");
+            let legacy_data_dir = app_data
+                .parent()
+                .unwrap_or(&app_data)
+                .join("com.spotlifetime.app");
+            backup::migrate_legacy_database(
+                &legacy_data_dir.join("spotlifetime.sqlite"),
+                &database_path,
+            )
+            .map_err(|error| std::io::Error::other(error))?;
             let managed_database_path = database_path.clone();
             let database =
                 tauri::async_runtime::block_on(
