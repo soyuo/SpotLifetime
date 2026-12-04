@@ -1,5 +1,40 @@
 use sqlx::{SqlitePool, sqlite::SqlitePoolOptions};
 
+pub async fn record_live_estimate(
+    pool: &SqlitePool,
+    profile_id: &str,
+    spotify_uri: &str,
+    title: &str,
+    ended_at: &str,
+    started_at: &str,
+    ms_played: u64,
+) -> Result<(), String> {
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    let fingerprint = format!("live:{profile_id}:{spotify_uri}:{ended_at}:{ms_played}");
+    let exists: bool = sqlx::query_scalar(
+        "SELECT EXISTS(SELECT 1 FROM streams WHERE profile_id=? AND fingerprint=?)",
+    )
+    .bind(profile_id)
+    .bind(&fingerprint)
+    .fetch_one(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?;
+    if exists {
+        return tx.commit().await.map_err(|e| e.to_string());
+    }
+    sqlx::query("INSERT INTO media_items(spotify_uri,identity_key,media_type,title) VALUES(?,?,'MUSIC',?) ON CONFLICT(identity_key) DO UPDATE SET title=excluded.title, media_type='MUSIC'")
+        .bind(spotify_uri).bind(spotify_uri).bind(title).execute(&mut *tx).await.map_err(|e| e.to_string())?;
+    let media_id: i64 = sqlx::query_scalar("SELECT id FROM media_items WHERE identity_key=?")
+        .bind(spotify_uri)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+    sqlx::query("INSERT INTO streams(profile_id,media_id,ended_at,started_at,ms_played,platform,source,status,fingerprint) VALUES(?,?,?,?,?,'SPOTIFY_API','LIVE_TRACKER','ESTIMATED',?)")
+        .bind(profile_id).bind(media_id).bind(ended_at).bind(started_at).bind(ms_played as i64).bind(fingerprint)
+        .execute(&mut *tx).await.map_err(|e| e.to_string())?;
+    tx.commit().await.map_err(|e| e.to_string())
+}
+
 const INITIAL_SCHEMA: &str = r#"
 CREATE TABLE profiles (id TEXT PRIMARY KEY, name TEXT NOT NULL, spotify_user_id TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
 CREATE TABLE artists (id INTEGER PRIMARY KEY, spotify_uri TEXT UNIQUE, name TEXT NOT NULL, normalized_name TEXT NOT NULL, image_path TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP);
@@ -724,6 +759,53 @@ mod tests {
         sqlx::query("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
             .execute(&pool).await.unwrap();
         pool
+    }
+
+    #[tokio::test]
+    async fn live_samples_are_estimated_and_do_not_enter_confirmed_totals() {
+        let pool = memory_db().await;
+        migrate(&pool).await.unwrap();
+        sqlx::query("INSERT INTO profiles(id,name) VALUES ('default','Local')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        record_live_estimate(
+            &pool,
+            "default",
+            "spotify:track:abc",
+            "Local Track",
+            "2025-01-01T00:00:30Z",
+            "2025-01-01T00:00:00Z",
+            30_000,
+        )
+        .await
+        .unwrap();
+        record_live_estimate(
+            &pool,
+            "default",
+            "spotify:track:abc",
+            "Local Track",
+            "2025-01-01T00:00:30Z",
+            "2025-01-01T00:00:00Z",
+            30_000,
+        )
+        .await
+        .unwrap();
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM streams")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 1);
+        let status: String = sqlx::query_scalar("SELECT status FROM streams LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let total = listening_statistics(&pool, "default", 30_000)
+            .await
+            .unwrap();
+        assert_eq!(status, "ESTIMATED");
+        assert_eq!(total.total_ms, 0);
+        assert_eq!(total.total_records, 1);
     }
 
     #[tokio::test]
