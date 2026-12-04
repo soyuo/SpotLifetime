@@ -7,3 +7,9 @@ Use **Profiles & privacy** to create, rename, or delete a profile, export its re
 Removing an import file removes streams that have no remaining import provenance. A stream linked to another imported file is retained. Export writes only the chosen profile?s streams, with timestamps, duration, media details, source/status, and available playback flags; export output is written only to the path selected by the user.
 
 Deleting a profile or imported file is permanent. A JSON export is a user-created local copy and is not automatically encrypted or deleted by the application.
+
+## Full backup and restore
+
+Settings provides a full `.zip` backup containing `manifest.json`, `database.sqlite`, and `settings.json`. The database is captured with SQLite's online backup API so WAL data is included consistently. The manifest records the backup and schema versions, app version, UTC creation time, SHA-256 hashes, profile count, and stream count. Spotify access and refresh tokens stay in Windows Credential Manager and are never included.
+
+Restore checks the archive contents, hashes, database integrity, schema compatibility, and manifest counts before changing data. It replaces local tables in one SQLite transaction; if validation or a write fails, the existing database remains intact. Restore replaces all profiles and history on this device. Keep the backup file somewhere private; it contains listening history and is not encrypted.

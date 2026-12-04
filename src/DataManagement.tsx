@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { save } from "@tauri-apps/plugin-dialog";
+import { open, save } from "@tauri-apps/plugin-dialog";
 
 type Profile = { id: string; name: string };
 type ImportFile = { id: string; filename: string; importedAt: string; recordCount: number; errorCount: number };
@@ -35,6 +35,39 @@ export default function DataManagement({ profileId, onProfileChange }: { profile
     try {
       const count = await invoke<number>("export_profile_history", { profileId, path });
       setMessage(`Exported ${count.toLocaleString()} records to the selected local file.`);
+    } catch (error) { setMessage(String(error)); }
+    finally { setBusy(false); }
+  }
+
+  async function saveBackup() {
+    const path = await save({ defaultPath: "SpotLifetime-backup.zip", filters: [{ name: "SpotLifetime backup", extensions: ["zip"] }] });
+    if (!path) return;
+    setBusy(true);
+    try {
+      await invoke("create_local_backup", { path });
+      setMessage("Local backup created with a consistent database snapshot and integrity manifest.");
+    } catch (error) { setMessage(String(error)); }
+    finally { setBusy(false); }
+  }
+
+  async function restoreBackup() {
+    const path = await open({ multiple: false, filters: [{ name: "SpotLifetime backup", extensions: ["zip"] }] });
+    if (!path || Array.isArray(path)) return;
+    if (!window.confirm("Restore this backup? It will replace all profiles and listening history on this device.")) return;
+    setBusy(true);
+    try {
+      await invoke("restore_local_backup", { path });
+      await client.invalidateQueries();
+      setMessage("Backup restored. Reload SpotLifetime to apply its saved preferences.");
+    } catch (error) { setMessage(String(error)); }
+    finally { setBusy(false); }
+  }
+
+  async function verifyDatabase() {
+    setBusy(true);
+    try {
+      const result = await invoke<string>("check_database_integrity");
+      setMessage(result === "ok" ? "Local database integrity check passed." : `Database integrity check reported: ${result}`);
     } catch (error) { setMessage(String(error)); }
     finally { setBusy(false); }
   }
@@ -84,7 +117,7 @@ export default function DataManagement({ profileId, onProfileChange }: { profile
       {profiles.isError && <div role="alert" className="empty-state">{String(profiles.error)} <button onClick={() => void profiles.refetch()}>Retry</button></div>}
       {profiles.data && <>
         <div className="management-card"><h2>Active profile</h2><label>Profile<select value={profileId} onChange={(event) => onProfileChange(event.target.value)}>{profiles.data.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}</select></label><label>Rename profile<input value={rename} onChange={(event) => setRename(event.target.value)} maxLength={80}/></label><button disabled={busy || !rename.trim()} onClick={() => void changeProfileName()}>Save name</button><button className="danger-button" disabled={busy || profiles.data.length < 2} onClick={() => void removeProfile()}>Delete profile and history</button><div className="management-divider"/><h2>Create profile</h2><label>Profile name<input value={newName} onChange={(event) => setNewName(event.target.value)} maxLength={80}/></label><button disabled={busy || !newName.trim()} onClick={() => void createProfile()}>Create profile</button></div>
-        <div className="management-card"><h2>Local backup</h2><p>Export this profile’s play history, including estimated records and source/status fields, as JSON.</p><button disabled={busy} onClick={() => void saveExport()}>Export profile history</button></div>
+        <div className="management-card"><h2>Local backup</h2><p>Create or restore a full local backup, or export this profile’s play history as JSON.</p><button disabled={busy} onClick={() => void saveBackup()}>Create full backup</button><button disabled={busy} onClick={() => void restoreBackup()}>Restore backup</button><button disabled={busy} onClick={() => void verifyDatabase()}>Check database integrity</button><button disabled={busy} onClick={() => void saveExport()}>Export profile history</button></div>
         <div className="management-card"><h2>Imported files</h2>{imports.isLoading && <p role="status">Loading imported files…</p>}{imports.isError && <p role="alert">{String(imports.error)} <button onClick={() => void imports.refetch()}>Retry</button></p>}{imports.data?.length === 0 && <p>No imported files for this profile.</p>}{imports.data?.map((file) => <div className="managed-import" key={`${file.id}:${file.filename}`}><div><strong>{file.filename}</strong><small>{new Date(file.importedAt).toLocaleString()} · {file.recordCount.toLocaleString()} records · {file.errorCount} errors</small></div><button className="danger-button" disabled={busy} onClick={() => void removeImport(file)}>Remove</button></div>)}</div>
       </>}
     </>}

@@ -1,5 +1,76 @@
 use sqlx::{SqlitePool, sqlite::SqlitePoolOptions};
 
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSettings {
+    pub theme: String,
+    pub time_format: String,
+    pub listening_unit: String,
+    pub language: String,
+    pub spotify_client_id: String,
+    pub spotify_live_tracking: bool,
+}
+
+pub async fn read_app_settings(pool: &SqlitePool) -> Result<AppSettings, String> {
+    let settings = sqlx::query_as::<_, (String, String)>(
+        "SELECT key, value FROM app_settings WHERE key IN ('theme','time-format','listening-unit','language','spotify-client-id','spotify-live-tracking')",
+    )
+    .fetch_all(pool)
+    .await
+    .map_err(|error| error.to_string())?
+    .into_iter()
+    .collect::<std::collections::HashMap<_, _>>();
+    Ok(AppSettings {
+        theme: settings
+            .get("theme")
+            .cloned()
+            .unwrap_or_else(|| "dark".into()),
+        time_format: settings
+            .get("time-format")
+            .cloned()
+            .unwrap_or_else(|| "24h".into()),
+        listening_unit: settings
+            .get("listening-unit")
+            .cloned()
+            .unwrap_or_else(|| "minutes".into()),
+        language: settings
+            .get("language")
+            .cloned()
+            .unwrap_or_else(|| "en".into()),
+        spotify_client_id: settings
+            .get("spotify-client-id")
+            .cloned()
+            .unwrap_or_default(),
+        spotify_live_tracking: settings
+            .get("spotify-live-tracking")
+            .is_some_and(|value| value == "true"),
+    })
+}
+
+pub async fn write_app_setting(pool: &SqlitePool, key: &str, value: &str) -> Result<(), String> {
+    if !matches!(
+        key,
+        "theme"
+            | "time-format"
+            | "listening-unit"
+            | "language"
+            | "spotify-client-id"
+            | "spotify-live-tracking"
+    ) {
+        return Err("Unsupported application setting".into());
+    }
+    sqlx::query("INSERT INTO app_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=CURRENT_TIMESTAMP")
+        .bind(key).bind(value).execute(pool).await.map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+pub async fn integrity_check(pool: &SqlitePool) -> Result<String, String> {
+    sqlx::query_scalar("PRAGMA integrity_check")
+        .fetch_one(pool)
+        .await
+        .map_err(|error| error.to_string())
+}
+
 #[derive(serde::Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalProfile {
@@ -895,6 +966,14 @@ async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::Error> {
             .execute(&mut *tx)
             .await?;
     }
+    let version = current.unwrap_or(0).max(1);
+    if version < 2 {
+        sqlx::query("CREATE TABLE app_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
+            .execute(&mut *tx).await?;
+        sqlx::query("INSERT INTO schema_migrations(version) VALUES (2)")
+            .execute(&mut *tx)
+            .await?;
+    }
     tx.commit().await
 }
 
@@ -911,6 +990,27 @@ mod tests {
         sqlx::query("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
             .execute(&pool).await.unwrap();
         pool
+    }
+
+    #[tokio::test]
+    async fn app_settings_survive_reads_and_reject_unknown_keys() {
+        let pool = memory_db().await;
+        migrate(&pool).await.unwrap();
+        let defaults = read_app_settings(&pool).await.unwrap();
+        assert_eq!(defaults.theme, "dark");
+        write_app_setting(&pool, "theme", "light").await.unwrap();
+        assert_eq!(read_app_settings(&pool).await.unwrap().theme, "light");
+        assert!(
+            write_app_setting(&pool, "spotify-token", "secret")
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
+    async fn integrity_check_reports_healthy_database() {
+        let pool = memory_db().await;
+        assert_eq!(integrity_check(&pool).await.unwrap(), "ok");
     }
 
     #[tokio::test]

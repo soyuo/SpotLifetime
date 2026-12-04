@@ -1,0 +1,274 @@
+use rusqlite::{Connection, backup::Backup};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    fs,
+    io::{Cursor, Read, Write},
+    path::Path,
+};
+use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Manifest {
+    backup_version: u32,
+    schema_version: i64,
+    app_version: String,
+    created_at: String,
+    files: std::collections::BTreeMap<String, String>,
+    profile_count: i64,
+    record_count: i64,
+}
+
+fn sha256(bytes: &[u8]) -> String {
+    format!("{:x}", Sha256::digest(bytes))
+}
+
+fn sqlite_snapshot(source_path: &Path, target_path: &Path) -> Result<(), String> {
+    if target_path.exists() {
+        fs::remove_file(target_path).map_err(|e| e.to_string())?;
+    }
+    let source = Connection::open(source_path).map_err(|e| e.to_string())?;
+    let mut target = Connection::open(target_path).map_err(|e| e.to_string())?;
+    Backup::new(&source, &mut target)
+        .and_then(|backup| {
+            backup.run_to_completion(128, std::time::Duration::from_millis(10), None)
+        })
+        .map_err(|e| e.to_string())
+}
+
+pub fn create(source_path: &Path, settings_json: &str) -> Result<Vec<u8>, String> {
+    let temp = tempfile::Builder::new()
+        .suffix(".sqlite")
+        .tempfile()
+        .map_err(|e| e.to_string())?;
+    sqlite_snapshot(source_path, temp.path())?;
+    let database = fs::read(temp.path()).map_err(|e| e.to_string())?;
+    let connection = Connection::open(temp.path()).map_err(|e| e.to_string())?;
+    let schema_version = connection
+        .query_row(
+            "SELECT COALESCE(MAX(version),0) FROM schema_migrations",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    let profile_count = connection
+        .query_row("SELECT COUNT(*) FROM profiles", [], |row| row.get(0))
+        .map_err(|e| e.to_string())?;
+    let record_count = connection
+        .query_row("SELECT COUNT(*) FROM streams", [], |row| row.get(0))
+        .map_err(|e| e.to_string())?;
+    let settings: serde_json::Value =
+        serde_json::from_str(settings_json).map_err(|e| e.to_string())?;
+    let settings = serde_json::to_vec_pretty(&settings).map_err(|e| e.to_string())?;
+    let mut files = std::collections::BTreeMap::new();
+    files.insert("database.sqlite".into(), sha256(&database));
+    files.insert("settings.json".into(), sha256(&settings));
+    let manifest = Manifest {
+        backup_version: 1,
+        schema_version,
+        app_version: env!("CARGO_PKG_VERSION").into(),
+        created_at: time::OffsetDateTime::now_utc()
+            .format(&time::format_description::well_known::Rfc3339)
+            .map_err(|e| e.to_string())?,
+        files,
+        profile_count,
+        record_count,
+    };
+    let manifest = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, bytes) in [
+        ("manifest.json", manifest.as_slice()),
+        ("database.sqlite", database.as_slice()),
+        ("settings.json", settings.as_slice()),
+    ] {
+        zip.start_file(name, SimpleFileOptions::default())
+            .map_err(|e| e.to_string())?;
+        zip.write_all(bytes).map_err(|e| e.to_string())?;
+    }
+    zip.finish()
+        .map(|cursor| cursor.into_inner())
+        .map_err(|e| e.to_string())
+}
+
+pub fn validate(bytes: &[u8]) -> Result<(Vec<u8>, String), String> {
+    let mut archive = ZipArchive::new(Cursor::new(bytes)).map_err(|e| e.to_string())?;
+    if archive.len() != 3 {
+        return Err("Backup must contain exactly three files".into());
+    }
+    let mut entries = std::collections::HashMap::new();
+    for name in ["manifest.json", "database.sqlite", "settings.json"] {
+        let mut entry = archive.by_name(name).map_err(|e| e.to_string())?;
+        if entry.size() > 2_000_000_000 {
+            return Err("Backup entry exceeds the supported size".into());
+        }
+        let mut value = Vec::with_capacity(entry.size() as usize);
+        entry.read_to_end(&mut value).map_err(|e| e.to_string())?;
+        entries.insert(name.to_string(), value);
+    }
+    let manifest: Manifest =
+        serde_json::from_slice(&entries["manifest.json"]).map_err(|e| e.to_string())?;
+    if manifest.backup_version != 1 {
+        return Err("Unsupported backup version".into());
+    }
+    for name in ["database.sqlite", "settings.json"] {
+        if manifest.files.get(name) != Some(&sha256(&entries[name])) {
+            return Err(format!("Backup integrity check failed for {name}"));
+        }
+    }
+    let database_check = tempfile::Builder::new()
+        .suffix(".sqlite")
+        .tempfile()
+        .map_err(|e| e.to_string())?;
+    fs::write(database_check.path(), &entries["database.sqlite"]).map_err(|e| e.to_string())?;
+    let check = Connection::open(database_check.path()).map_err(|e| e.to_string())?;
+    let integrity: String = check
+        .query_row("PRAGMA integrity_check", [], |row| row.get(0))
+        .map_err(|e| e.to_string())?;
+    let schema_version: i64 = check
+        .query_row(
+            "SELECT COALESCE(MAX(version),0) FROM schema_migrations",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    let profile_count: i64 = check
+        .query_row("SELECT COUNT(*) FROM profiles", [], |row| row.get(0))
+        .map_err(|e| e.to_string())?;
+    let record_count: i64 = check
+        .query_row("SELECT COUNT(*) FROM streams", [], |row| row.get(0))
+        .map_err(|e| e.to_string())?;
+    if integrity != "ok"
+        || schema_version != manifest.schema_version
+        || profile_count != manifest.profile_count
+        || record_count != manifest.record_count
+    {
+        return Err("Backup database integrity or manifest metadata does not match".into());
+    }
+    let settings =
+        String::from_utf8(entries.remove("settings.json").unwrap()).map_err(|e| e.to_string())?;
+    let database = entries.remove("database.sqlite").unwrap();
+    Ok((database, settings))
+}
+
+pub fn restore(database_path: &Path, bytes: &[u8]) -> Result<String, String> {
+    let (restored, settings) = validate(bytes)?;
+    let restored_file = tempfile::Builder::new()
+        .suffix(".sqlite")
+        .tempfile()
+        .map_err(|e| e.to_string())?;
+    fs::write(restored_file.path(), &restored).map_err(|e| e.to_string())?;
+    let version = Connection::open(restored_file.path())
+        .and_then(|db| {
+            db.query_row(
+                "SELECT COALESCE(MAX(version),0) FROM schema_migrations",
+                [],
+                |row| row.get::<_, i64>(0),
+            )
+        })
+        .map_err(|e| e.to_string())?;
+    if version != 2 {
+        return Err("Backup database schema is not supported by this app".into());
+    }
+    let _: crate::database::AppSettings =
+        serde_json::from_str(&settings).map_err(|e| e.to_string())?;
+    let mut connection = Connection::open(database_path).map_err(|e| e.to_string())?;
+    connection
+        .busy_timeout(std::time::Duration::from_secs(10))
+        .map_err(|e| e.to_string())?;
+    connection
+        .execute("PRAGMA foreign_keys=OFF", [])
+        .map_err(|e| e.to_string())?;
+    connection
+        .execute(
+            "ATTACH DATABASE ? AS restored",
+            [restored_file.path().to_string_lossy()],
+        )
+        .map_err(|e| e.to_string())?;
+    let transaction = connection
+        .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
+        .map_err(|e| e.to_string())?;
+    let tables = [
+        "profiles",
+        "artists",
+        "albums",
+        "media_items",
+        "media_artists",
+        "album_artists",
+        "imports",
+        "import_files",
+        "streams",
+        "import_errors",
+        "stream_imports",
+        "app_settings",
+    ];
+    for table in tables.iter().rev() {
+        transaction
+            .execute(&format!("DELETE FROM main.{table}"), [])
+            .map_err(|e| e.to_string())?;
+    }
+    for table in tables {
+        transaction
+            .execute(
+                &format!("INSERT INTO main.{table} SELECT * FROM restored.{table}"),
+                [],
+            )
+            .map_err(|e| e.to_string())?;
+    }
+    transaction.commit().map_err(|e| e.to_string())?;
+    connection
+        .execute("DETACH DATABASE restored", [])
+        .map_err(|e| e.to_string())?;
+    Ok(settings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn backup_round_trip_restores_database_and_detects_tampering() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("spotlifetime.sqlite");
+        let pool = crate::database::connect(&path).await.unwrap();
+        sqlx::query("INSERT INTO profiles(id,name) VALUES('backup-test','Backup test')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        crate::database::write_app_setting(&pool, "theme", "light")
+            .await
+            .unwrap();
+        let settings =
+            serde_json::to_string(&crate::database::read_app_settings(&pool).await.unwrap())
+                .unwrap();
+        let archive = create(&path, &settings).unwrap();
+        sqlx::query("DELETE FROM profiles WHERE id='backup-test'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let restored_settings = restore(&path, &archive).unwrap();
+        assert!(
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM profiles WHERE id='backup-test'")
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+                == 1
+        );
+        assert_eq!(
+            crate::database::read_app_settings(&pool)
+                .await
+                .unwrap()
+                .theme,
+            "light"
+        );
+        assert_eq!(
+            serde_json::from_str::<crate::database::AppSettings>(&restored_settings)
+                .unwrap()
+                .theme,
+            "light"
+        );
+        let mut tampered = archive.clone();
+        tampered.truncate(tampered.len() / 2);
+        assert!(validate(&tampered).is_err());
+    }
+}
