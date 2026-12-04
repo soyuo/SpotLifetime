@@ -97,12 +97,21 @@ function App() {
 
   useEffect(() => {
     if (!trackingEnabled || !isTauri()) return;
-    const poll = () => invoke("get_spotify_playback", { clientId: spotifyClientId.trim() })
-      .then((playback) => setSpotifyPlayback(playback as { isPlaying: boolean; title: string | null; artist: string | null } | null))
-      .catch((error) => setStatus(String(error)));
+    let cancelled = false;
+    let timer = 0;
+    const poll = async () => {
+      let delay = 120_000;
+      try {
+        const playback = await invoke<{ isPlaying: boolean; title: string | null; artist: string | null } | null>("get_spotify_playback", { clientId: spotifyClientId.trim() });
+        setSpotifyPlayback(playback);
+        delay = playback?.isPlaying ? 30_000 : 120_000;
+      } catch (error) {
+        setStatus(String(error));
+      }
+      if (!cancelled) timer = window.setTimeout(poll, delay);
+    };
     void poll();
-    const timer = window.setInterval(poll, 30_000);
-    return () => window.clearInterval(timer);
+    return () => { cancelled = true; window.clearTimeout(timer); };
   }, [trackingEnabled, spotifyClientId]);
 
   async function importHistory() {
