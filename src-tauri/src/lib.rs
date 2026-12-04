@@ -8,6 +8,7 @@ use tauri::{Emitter, Manager};
 
 struct PlaybackSample {
     uri: String,
+    device_id: String,
     progress_ms: u64,
     sampled_at: std::time::Instant,
 }
@@ -307,21 +308,27 @@ async fn get_spotify_playback(
     let current = playback
         .as_ref()
         .filter(|p| {
-            p.is_playing
-                && p.uri
-                    .as_deref()
-                    .is_some_and(|uri| uri.starts_with("spotify:track:"))
+            p.uri
+                .as_deref()
+                .is_some_and(|uri| uri.starts_with("spotify:track:"))
         })
-        .and_then(|p| Some((p.uri.clone()?, p.progress_ms?)));
+        .and_then(|p| {
+            Some((
+                p.uri.clone()?,
+                p.progress_ms?,
+                p.device_id.clone().unwrap_or_default(),
+            ))
+        });
     let previous = {
         let mut last = LAST_SPOTIFY_SAMPLE
             .get_or_init(|| Mutex::new(None))
             .lock()
             .map_err(|e| e.to_string())?;
         let old = last.take();
-        if let Some((uri, progress_ms)) = current.as_ref() {
+        if let Some((uri, progress_ms, device_id)) = current.as_ref() {
             *last = Some(PlaybackSample {
                 uri: uri.clone(),
+                device_id: device_id.clone(),
                 progress_ms: *progress_ms,
                 sampled_at: std::time::Instant::now(),
             });
@@ -333,6 +340,12 @@ async fn get_spotify_playback(
         None => {
             let stored = database::get_live_session(&database, "default").await?;
             stored.and_then(|sample| {
+                if current
+                    .as_ref()
+                    .is_none_or(|(_, _, device_id)| device_id != &sample.device_id)
+                {
+                    return None;
+                }
                 let observed_at = time::OffsetDateTime::parse(
                     &sample.observed_at,
                     &time::format_description::well_known::Rfc3339,
@@ -344,6 +357,7 @@ async fn get_spotify_playback(
                 }
                 Some(PlaybackSample {
                     uri: sample.spotify_uri,
+                    device_id: sample.device_id,
                     progress_ms: sample.progress_ms.max(0) as u64,
                     sampled_at: std::time::Instant::now()
                         .checked_sub(std::time::Duration::from_millis(elapsed as u64))?,
@@ -352,7 +366,11 @@ async fn get_spotify_playback(
         }
     };
     if let (Some(previous), Some(now)) = (previous, current.as_ref()) {
-        if previous.uri == now.0 && now.1 > previous.progress_ms {
+        if playback.as_ref().is_some_and(|p| p.is_playing)
+            && previous.uri == now.0
+            && previous.device_id == now.2
+            && now.1 > previous.progress_ms
+        {
             let observed = estimated_interval_ms(
                 &previous.uri,
                 previous.progress_ms,
@@ -385,13 +403,14 @@ async fn get_spotify_playback(
             }
         }
     }
-    if let Some((uri, progress_ms)) = current {
+    if let Some((uri, progress_ms, device_id)) = current {
         let observed_at = time::OffsetDateTime::now_utc()
             .format(&time::format_description::well_known::Rfc3339)
             .map_err(|e| e.to_string())?;
         database::save_live_session(
             &database,
             "default",
+            &device_id,
             &uri,
             playback
                 .as_ref()
@@ -399,7 +418,11 @@ async fn get_spotify_playback(
                 .unwrap_or("Unknown track"),
             progress_ms,
             &observed_at,
-            "PLAYING",
+            if playback.as_ref().is_some_and(|p| p.is_playing) {
+                "PLAYING"
+            } else {
+                "PAUSED"
+            },
         )
         .await?;
     } else {

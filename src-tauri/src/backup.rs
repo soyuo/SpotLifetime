@@ -167,7 +167,7 @@ pub fn restore(database_path: &Path, bytes: &[u8]) -> Result<String, String> {
             )
         })
         .map_err(|e| e.to_string())?;
-    if !(2..=4).contains(&version) {
+    if !(2..=5).contains(&version) {
         return Err("Backup database schema is not supported by this app".into());
     }
     let _: crate::database::AppSettings =
@@ -199,6 +199,13 @@ pub fn restore(database_path: &Path, bytes: &[u8]) -> Result<String, String> {
             |row| row.get(0),
         )
         .map_err(|e| e.to_string())?;
+    if has_live_sessions && version < 5 {
+        connection
+            .execute_batch(
+                "ALTER TABLE restored.live_sessions ADD COLUMN device_id TEXT NOT NULL DEFAULT ''",
+            )
+            .map_err(|e| e.to_string())?;
+    }
     let transaction = connection
         .transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)
         .map_err(|e| e.to_string())?;
@@ -238,7 +245,7 @@ pub fn restore(database_path: &Path, bytes: &[u8]) -> Result<String, String> {
     }
     if !has_live_sessions {
         transaction
-            .execute_batch("CREATE TABLE live_sessions (profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE, spotify_uri TEXT NOT NULL, title TEXT NOT NULL, progress_ms INTEGER NOT NULL, observed_at TEXT NOT NULL, state TEXT NOT NULL); INSERT INTO schema_migrations(version) VALUES (3);")
+            .execute_batch("CREATE TABLE live_sessions (profile_id TEXT PRIMARY KEY REFERENCES profiles(id) ON DELETE CASCADE, spotify_uri TEXT NOT NULL, title TEXT NOT NULL, progress_ms INTEGER NOT NULL, observed_at TEXT NOT NULL, state TEXT NOT NULL, device_id TEXT NOT NULL DEFAULT ''); INSERT INTO schema_migrations(version) VALUES (3);")
             .map_err(|e| e.to_string())?;
     }
     if !has_reconciliations {
@@ -246,6 +253,12 @@ pub fn restore(database_path: &Path, bytes: &[u8]) -> Result<String, String> {
             .execute_batch("CREATE TABLE stream_reconciliations (id INTEGER PRIMARY KEY, profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, official_stream_id INTEGER NOT NULL REFERENCES streams(id) ON DELETE CASCADE, estimated_stream_id INTEGER REFERENCES streams(id) ON DELETE SET NULL, outcome TEXT NOT NULL CHECK(outcome IN ('MATCHED','POSSIBLE_MATCH','CONFLICT','UNMATCHED')), created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, UNIQUE(official_stream_id)); CREATE INDEX idx_reconciliations_profile_outcome ON stream_reconciliations(profile_id,outcome,created_at); INSERT INTO schema_migrations(version) VALUES (4);")
             .map_err(|e| e.to_string())?;
     }
+    transaction
+        .execute(
+            "INSERT OR IGNORE INTO schema_migrations(version) VALUES (5)",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
     transaction.commit().map_err(|e| e.to_string())?;
     connection
         .execute("DETACH DATABASE restored", [])
@@ -272,6 +285,7 @@ mod tests {
         crate::database::save_live_session(
             &pool,
             "backup-test",
+            "device-1",
             "spotify:track:session",
             "Session track",
             17_000,
@@ -310,6 +324,14 @@ mod tests {
                 .unwrap()
                 .progress_ms,
             17_000
+        );
+        assert_eq!(
+            crate::database::get_live_session(&pool, "backup-test")
+                .await
+                .unwrap()
+                .unwrap()
+                .device_id,
+            "device-1"
         );
         assert_eq!(
             serde_json::from_str::<crate::database::AppSettings>(&restored_settings)

@@ -263,6 +263,7 @@ pub struct LiveSession {
     pub spotify_uri: String,
     pub progress_ms: i64,
     pub observed_at: String,
+    pub device_id: String,
 }
 
 pub async fn get_live_session(
@@ -270,7 +271,7 @@ pub async fn get_live_session(
     profile_id: &str,
 ) -> Result<Option<LiveSession>, String> {
     sqlx::query_as(
-        "SELECT spotify_uri,progress_ms,observed_at FROM live_sessions WHERE profile_id=?",
+        "SELECT spotify_uri,progress_ms,observed_at,device_id FROM live_sessions WHERE profile_id=?",
     )
     .bind(profile_id)
     .fetch_optional(pool)
@@ -281,19 +282,21 @@ pub async fn get_live_session(
 pub async fn save_live_session(
     pool: &SqlitePool,
     profile_id: &str,
+    device_id: &str,
     spotify_uri: &str,
     title: &str,
     progress_ms: u64,
     observed_at: &str,
     state: &str,
 ) -> Result<(), String> {
-    sqlx::query("INSERT INTO live_sessions(profile_id,spotify_uri,title,progress_ms,observed_at,state) VALUES(?,?,?,?,?,?) ON CONFLICT(profile_id) DO UPDATE SET spotify_uri=excluded.spotify_uri,title=excluded.title,progress_ms=excluded.progress_ms,observed_at=excluded.observed_at,state=excluded.state")
+    sqlx::query("INSERT INTO live_sessions(profile_id,spotify_uri,title,progress_ms,observed_at,state,device_id) VALUES(?,?,?,?,?,?,?) ON CONFLICT(profile_id) DO UPDATE SET spotify_uri=excluded.spotify_uri,title=excluded.title,progress_ms=excluded.progress_ms,observed_at=excluded.observed_at,state=excluded.state,device_id=excluded.device_id")
         .bind(profile_id)
         .bind(spotify_uri)
         .bind(title)
         .bind(progress_ms as i64)
         .bind(observed_at)
         .bind(state)
+        .bind(device_id)
         .execute(pool)
         .await
         .map_err(|error| error.to_string())?;
@@ -1118,6 +1121,14 @@ async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::Error> {
             .execute(&mut *tx)
             .await?;
     }
+    if version < 5 {
+        sqlx::query("ALTER TABLE live_sessions ADD COLUMN device_id TEXT NOT NULL DEFAULT ''")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("INSERT INTO schema_migrations(version) VALUES (5)")
+            .execute(&mut *tx)
+            .await?;
+    }
     tx.commit().await
 }
 
@@ -1139,14 +1150,7 @@ mod tests {
     #[tokio::test]
     async fn live_session_survives_reopen_and_can_be_cleared() {
         let pool = memory_db().await;
-        sqlx::query("CREATE TABLE profiles(id TEXT PRIMARY KEY,name TEXT NOT NULL)")
-            .execute(&pool)
-            .await
-            .unwrap();
-        sqlx::query("CREATE TABLE live_sessions(profile_id TEXT PRIMARY KEY,spotify_uri TEXT NOT NULL,title TEXT NOT NULL,progress_ms INTEGER NOT NULL,observed_at TEXT NOT NULL,state TEXT NOT NULL)")
-            .execute(&pool)
-            .await
-            .unwrap();
+        migrate(&pool).await.unwrap();
         sqlx::query("INSERT INTO profiles(id,name) VALUES('p','Profile')")
             .execute(&pool)
             .await
@@ -1154,6 +1158,7 @@ mod tests {
         save_live_session(
             &pool,
             "p",
+            "device-1",
             "spotify:track:one",
             "Track One",
             12_000,
@@ -1166,6 +1171,7 @@ mod tests {
         assert_eq!(session.spotify_uri, "spotify:track:one");
         assert_eq!(session.progress_ms, 12_000);
         assert_eq!(session.observed_at, "2026-12-04T00:00:00Z");
+        assert_eq!(session.device_id, "device-1");
         clear_live_session(&pool, "p").await.unwrap();
         assert!(get_live_session(&pool, "p").await.unwrap().is_none());
     }
