@@ -37,3 +37,7 @@
 .managed-import small { color: #a7a7a7; }
 .danger-button { color: #ff7d7d !important; }
 .management-message { padding: 12px 16px; border-radius: 8px; background: #1b1b1b; }
+.welcome-copy{order:1}.spotify-connect{order:2;width:min(640px,100%);margin:0 auto 24px;padding:24px;display:grid;gap:16px;text-align:left;background:#1b1b1b;border:1px solid #333;border-radius:12px}.spotify-connect>label:first-child{display:grid;gap:8px;color:#a7a7a7;font-size:14px}.spotify-connect input:not([type=checkbox]){width:100%;min-height:44px;padding:10px 12px;color:#fff;background:#121212;border:1px solid #555;border-radius:8px}.spotify-connect>div{display:flex;flex-wrap:wrap;gap:10px}.spotify-connect button{min-height:42px;padding:0 16px;color:#fff;background:#242424;border:1px solid #444;border-radius:8px;font-weight:600}.spotify-connect button:first-child{color:#101010;background:#1ed760;border-color:#1ed760}.spotify-connect>label:nth-of-type(2){display:flex;align-items:center;gap:8px;color:#fff}.spotify-connect>p{margin:0;color:#a7a7a7;font-size:14px;line-height:1.5}
+.primary{order:3}
+.spotify-connect>div button{flex:1;min-width:0;padding-inline:10px;font-size:13px}
+.spotify-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.spotify-actions button{min-height:42px;padding:0 10px;color:#fff;background:#242424;border:1px solid #444;border-radius:8px;font-size:13px;font-weight:600}.spotify-actions button:first-child{color:#101010;background:#1ed760;border-color:#1ed760}
