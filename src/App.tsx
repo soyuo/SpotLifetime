@@ -16,6 +16,7 @@ function StepProgress({ step, count }: { step: number; count: number }) {
 function App() {
   const [step, setStep] = useState(0);
   const [showLibrary, setShowLibrary] = useState(false);
+  const [openSettingsSignal, setOpenSettingsSignal] = useState(0);
   const [status, setStatus] = useState("");
   const [spotifyClientId, setSpotifyClientId] = useState(() => localStorage.getItem("spotify-client-id") ?? "");
   const [spotifyBusy, setSpotifyBusy] = useState(false);
@@ -41,6 +42,39 @@ function App() {
       localStorage.setItem("spotify-client-id", settings.spotifyClientId);
       localStorage.setItem("spotify-live-tracking", String(settings.spotifyLiveTracking));
     }).catch(error => setStatus(String(error)));
+  }, []);
+  useEffect(() => {
+    if (!isTauri()) return;
+    let unlisten: (() => void)[] = [];
+    void Promise.all([
+      listen("tray-toggle-tracking", () => setTrackingEnabled(current => {
+        const next = !current;
+        persistSetting("spotify-live-tracking", String(next));
+        return next;
+      })),
+      listen("tray-import", () => { setShowLibrary(false); setStep(2); }),
+      listen("tray-open-settings", () => { setShowLibrary(true); setOpenSettingsSignal(value => value + 1); }),
+    ]).then(listeners => { unlisten = listeners; });
+    return () => unlisten.forEach(stop => stop());
+  }, []);
+  useEffect(() => {
+    const onShortcut = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey)) return;
+      if (event.key.toLowerCase() === "o") {
+        event.preventDefault();
+        setShowLibrary(false);
+        setStep(2);
+      } else if (event.key === ",") {
+        event.preventDefault();
+        setShowLibrary(true);
+        setOpenSettingsSignal(value => value + 1);
+      } else if (event.key.toLowerCase() === "q") {
+        event.preventDefault();
+        if (isTauri()) void invoke("quit_app");
+      }
+    };
+    window.addEventListener("keydown", onShortcut);
+    return () => window.removeEventListener("keydown", onShortcut);
   }, []);
   const persistSetting = (key: string, value: string) => {
     localStorage.setItem(key === "theme" ? "appearance" : key, value);
@@ -145,7 +179,7 @@ function App() {
 
   const trackerState = !trackingEnabled ? "DISABLED" : /rate limited/i.test(status) ? "RATE_LIMITED" : /reconnect|not connected/i.test(status) ? "DISCONNECTED" : /network|failed to fetch|timed out/i.test(status) ? "OFFLINE" : spotifyPlayback?.state ?? "IDLE";
 
-  if (showLibrary) return <Library />;
+  if (showLibrary) return <Library openSettingsSignal={openSettingsSignal} />;
 
   return (
     <main className={`onboarding theme-${theme}`}>

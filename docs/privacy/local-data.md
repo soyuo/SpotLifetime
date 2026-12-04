@@ -1,6 +1,6 @@
 # Local data and privacy
 
-SpotLifetime keeps profiles, imported records, catalog metadata, and import provenance in its SQLite database. On Windows, the database is `spotlifetime.sqlite` in Tauri?s application data directory for `com.spotlifetime.app` (under `%APPDATA%`). The database is not uploaded. Spotify credentials are stored separately in Windows Credential Manager.
+SpotLifetime keeps profiles, imported records, catalog metadata, and import provenance in its SQLite database. On Windows, the database is `spotlifetime.sqlite` in Tauri?s application data directory for `kr.soyuo.spotlifetime` (under `%APPDATA%`). The database is not uploaded. During migration from the previous package identity, the first launch copies an existing database from `%APPDATA%\com.spotlifetime.app` with SQLite backup and keeps the original file. Spotify credentials are stored separately in Windows Credential Manager.
 
 Use **Profiles & privacy** to create, rename, or delete a profile, export its records as JSON, and remove an imported file. Profile deletion removes that profile?s streams and import records and is disabled for the last remaining profile.
 

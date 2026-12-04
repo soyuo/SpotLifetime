@@ -5,15 +5,31 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 
 type Profile = { id: string; name: string };
 type ImportFile = { id: string; filename: string; importedAt: string; recordCount: number; errorCount: number };
+type DesktopSettings = { closeToTray: boolean; launchOnStartup: boolean };
 
 export default function DataManagement({ profileId, onProfileChange }: { profileId: string; onProfileChange: (id: string) => void }) {
   const client = useQueryClient();
   const profiles = useQuery({ queryKey: ["local-profiles"], queryFn: () => isTauri() ? invoke<Profile[]>("list_local_profiles") : Promise.reject(new Error("Open SpotLifetime to manage local data.")) });
   const imports = useQuery({ queryKey: ["profile-imports", profileId], queryFn: () => invoke<ImportFile[]>("list_profile_imports", { profileId }), enabled: isTauri() });
+  const desktop = useQuery({ queryKey: ["desktop-settings"], queryFn: () => invoke<DesktopSettings>("get_desktop_settings"), enabled: isTauri() });
   const [newName, setNewName] = useState("");
   const [rename, setRename] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+
+  async function toggleCloseToTray(enabled: boolean) {
+    try {
+      await invoke("set_app_setting", { key: "close-to-tray", value: String(enabled) });
+      await desktop.refetch();
+    } catch (error) { setMessage(String(error)); }
+  }
+
+  async function toggleAutostart(enabled: boolean) {
+    try {
+      await invoke("set_launch_on_startup", { enabled });
+      await desktop.refetch();
+    } catch (error) { setMessage(String(error)); }
+  }
 
   async function createProfile() {
     setBusy(true);
@@ -111,6 +127,8 @@ export default function DataManagement({ profileId, onProfileChange }: { profile
 
   return <section className="library-content data-management">
     <header className="content-heading"><div><span className="eyebrow">LOCAL DATA</span><h1>Profiles &amp; privacy</h1><p>Manage history stored on this device. Nothing is uploaded.</p></div></header>
+    {isTauri() && <div className="management-card desktop-settings-card"><h2>Desktop behavior</h2><p>Keep the tracker available from the system tray while the main window is hidden.</p><label className="desktop-setting-row"><span><strong>Launch on startup</strong><small>Start SpotLifetime in the tray when you sign in to Windows.</small></span><input type="checkbox" aria-label="Launch on startup" checked={desktop.data?.launchOnStartup ?? false} disabled={desktop.isLoading} onChange={(event) => void toggleAutostart(event.target.checked)} /></label><label className="desktop-setting-row"><span><strong>Minimize to tray on close</strong><small>Closing the window hides SpotLifetime. Use Quit SpotLifetime in the tray menu to exit.</small></span><input type="checkbox" aria-label="Minimize to tray on close" checked={desktop.data?.closeToTray ?? false} disabled={desktop.isLoading} onChange={(event) => void toggleCloseToTray(event.target.checked)} /></label><p className="desktop-shortcuts"><strong>Shortcuts:</strong> Ctrl+K search · Ctrl+O import · Ctrl+, settings · Ctrl+Q quit</p><p className="desktop-shortcuts">Window size and position are remembered automatically.</p></div>}
+    {desktop.isError && <p role="alert" className="management-message">{String(desktop.error)} <button onClick={() => void desktop.refetch()}>Retry desktop settings</button></p>}
     {!isTauri() && <div className="empty-state">Open SpotLifetime to manage local data.</div>}
     {isTauri() && <>
       {profiles.isLoading && <div role="status" className="empty-state">Loading profiles…</div>}

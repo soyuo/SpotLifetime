@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import Replay from "./Replay";
@@ -21,7 +21,7 @@ function endOfSelectedDayExclusive(date: string) {
   return exclusive.toISOString();
 }
 
-export default function Library() {
+export default function Library({ openSettingsSignal = 0 }: { openSettingsSignal?: number }) {
   const [kind, setKind] = useState<Kind>("tracks");
   const [profileId, setProfileId] = useState(() => localStorage.getItem("active-profile-id") ?? "default");
   const [search, setSearch] = useState("");
@@ -41,6 +41,21 @@ export default function Library() {
     enabled: kind !== "analytics" && kind !== "replay" && kind !== "settings",
   });
   const title = kind === "history" ? "Listening History" : kind === "analytics" ? "Analytics" : kind[0].toUpperCase() + kind.slice(1);
+
+  useEffect(() => {
+    if (openSettingsSignal > 0) setKind("settings");
+  }, [openSettingsSignal]);
+
+  useEffect(() => {
+    const onShortcut = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
+        event.preventDefault();
+        document.querySelector<HTMLInputElement>('input[aria-label^="Search"]')?.focus();
+      }
+    };
+    window.addEventListener("keydown", onShortcut);
+    return () => window.removeEventListener("keydown", onShortcut);
+  }, []);
   return <div className="app-shell">
     <aside className="sidebar"><div className="shell-brand"><span className="brand-mark">♫</span> SpotLifetime</div>
       <div className="nav-label">YOUR LIBRARY</div>

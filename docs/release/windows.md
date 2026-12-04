@@ -6,7 +6,7 @@ The app uses the native Windows title bar and standard system controls. The wind
 
 ## Data and updates
 
-The SQLite database lives at `%APPDATA%\com.spotlifetime.app\spotlifetime.sqlite`. Installing a newer version leaves it in place; startup migrations update it transactionally. Uninstalling does not back up or remove the user database. Export each profile from Settings > Profiles & privacy > Export profile history before uninstalling or moving the data.
+The SQLite database lives at `%APPDATA%\kr.soyuo.spotlifetime\spotlifetime.sqlite`. Installing a newer version leaves it in place; startup migrations update it transactionally. The first launch after changing the package identifier copies a database from the old `%APPDATA%\com.spotlifetime.app` directory with SQLite backup and keeps the original copy. Uninstall preserves the user database by default. Selecting Delete app data removes it, so export each profile before choosing that option. Export each profile from Settings > Profiles & privacy > Export profile history before uninstalling or moving the data.
 
 There is no automatic updater. Install newer releases manually. PRs and pushes build NSIS and MSI artifacts retained for 14 days. Pushing a `v*` tag matching `src-tauri/tauri.conf.json` creates a GitHub Release with both installers.
 

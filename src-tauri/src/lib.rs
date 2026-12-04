@@ -1,4 +1,5 @@
 mod backup;
+mod desktop;
 mod history;
 use std::{
     collections::HashSet,
@@ -82,6 +83,11 @@ fn desktop_runtime() -> RuntimeInfo {
 }
 
 #[tauri::command]
+fn quit_app(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
+#[tauri::command]
 async fn import_history_file(
     app: tauri::AppHandle,
     database: tauri::State<'_, sqlx::SqlitePool>,
@@ -127,6 +133,13 @@ async fn import_history_file(
             errors: result.as_ref().ok().map(|summary| summary.errors),
         },
     );
+    if let Ok(summary) = &result {
+        desktop::notify_if_hidden(
+            &app,
+            "Import complete",
+            &format!("Added {} records from {}.", summary.inserted, file_name),
+        );
+    }
     result
 }
 
@@ -301,10 +314,53 @@ fn disconnect_spotify() -> Result<(), String> {
 
 #[tauri::command]
 async fn get_spotify_playback(
+    app: tauri::AppHandle,
     client_id: String,
     database: tauri::State<'_, sqlx::SqlitePool>,
 ) -> Result<Option<spotify_auth::CurrentPlayback>, String> {
-    let playback = spotify_auth::current_playback(&client_id).await?;
+    let playback = match spotify_auth::current_playback(&client_id).await {
+        Ok(playback) => playback,
+        Err(error) => {
+            if error.contains("429") {
+                desktop::set_tracker_tooltip(&app, "rate limited");
+                desktop::notify_tracker_problem(
+                    &app,
+                    "rate-limited",
+                    "Spotify is rate limiting SpotLifetime",
+                    "Tracking will retry automatically. Keep SpotLifetime open in the tray.",
+                );
+            } else if error.contains("401") {
+                desktop::set_tracker_tooltip(&app, "reconnect required");
+                desktop::notify_tracker_problem(
+                    &app,
+                    "reconnect",
+                    "Reconnect Spotify",
+                    "Open SpotLifetime settings and reconnect your Spotify account.",
+                );
+            } else {
+                desktop::set_tracker_tooltip(&app, "error");
+                desktop::notify_tracker_problem(
+                    &app,
+                    "error",
+                    "Spotify tracking paused",
+                    "Open SpotLifetime settings to review the tracker status.",
+                );
+            }
+            return Err(error);
+        }
+    };
+    desktop::clear_tracker_problem();
+    desktop::set_tracker_tooltip(
+        &app,
+        playback
+            .as_ref()
+            .map(|state| match state.state {
+                spotify_auth::TrackerState::Playing => "playing",
+                spotify_auth::TrackerState::Paused => "paused",
+                _ => "idle",
+            })
+            .unwrap_or("idle"),
+    );
     let current = playback
         .as_ref()
         .filter(|p| {
@@ -492,7 +548,11 @@ async fn set_app_setting(
     key: String,
     value: String,
 ) -> Result<(), String> {
-    database::write_app_setting(&database, &key, &value).await
+    database::write_app_setting(&database, &key, &value).await?;
+    if key == "close-to-tray" {
+        desktop::set_close_to_tray(value == "true");
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -630,6 +690,23 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec!["--autostart".into()]),
+        ))
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(
+                    tauri_plugin_window_state::StateFlags::SIZE
+                        | tauri_plugin_window_state::StateFlags::POSITION
+                        | tauri_plugin_window_state::StateFlags::MAXIMIZED,
+                )
+                .build(),
+        )
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            desktop::show_main_window(app);
+        }))
         .setup(|app| {
             let app_data = app.path().app_data_dir()?;
             std::fs::create_dir_all(&app_data)?;
@@ -648,6 +725,14 @@ pub fn run() {
                 tauri::async_runtime::block_on(
                     async move { database::connect(&database_path).await },
                 )?;
+            let settings = tauri::async_runtime::block_on(database::read_app_settings(&database))?;
+            desktop::set_close_to_tray(settings.close_to_tray);
+            desktop::install_tray(app)?;
+            if std::env::args().any(|argument| argument == "--autostart") {
+                if let Some(window) = app.get_webview_window("main") {
+                    window.hide()?;
+                }
+            }
             tauri::async_runtime::block_on(sqlx::query("INSERT OR IGNORE INTO profiles(id,name) VALUES('default','My listening history')").execute(&database))?;
             app.manage(database);
             app.manage(managed_database_path);
@@ -655,6 +740,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             desktop_runtime,
+            quit_app,
+            desktop::get_desktop_settings,
+            desktop::set_launch_on_startup,
             import_history_file,
             cancel_history_import,
             get_listening_statistics,
@@ -682,6 +770,14 @@ pub fn run() {
             delete_profile_import_file,
             export_profile_history
         ])
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if desktop::close_to_tray() {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

@@ -9,11 +9,12 @@ pub struct AppSettings {
     pub language: String,
     pub spotify_client_id: String,
     pub spotify_live_tracking: bool,
+    pub close_to_tray: bool,
 }
 
 pub async fn read_app_settings(pool: &SqlitePool) -> Result<AppSettings, String> {
     let settings = sqlx::query_as::<_, (String, String)>(
-        "SELECT key, value FROM app_settings WHERE key IN ('theme','time-format','listening-unit','language','spotify-client-id','spotify-live-tracking')",
+        "SELECT key, value FROM app_settings WHERE key IN ('theme','time-format','listening-unit','language','spotify-client-id','spotify-live-tracking','close-to-tray')",
     )
     .fetch_all(pool)
     .await
@@ -44,6 +45,9 @@ pub async fn read_app_settings(pool: &SqlitePool) -> Result<AppSettings, String>
         spotify_live_tracking: settings
             .get("spotify-live-tracking")
             .is_some_and(|value| value == "true"),
+        close_to_tray: settings
+            .get("close-to-tray")
+            .is_some_and(|value| value == "true"),
     })
 }
 
@@ -56,6 +60,7 @@ pub async fn write_app_setting(pool: &SqlitePool, key: &str, value: &str) -> Res
             | "language"
             | "spotify-client-id"
             | "spotify-live-tracking"
+            | "close-to-tray"
     ) {
         return Err("Unsupported application setting".into());
     }
@@ -1183,7 +1188,12 @@ mod tests {
         let defaults = read_app_settings(&pool).await.unwrap();
         assert_eq!(defaults.theme, "dark");
         write_app_setting(&pool, "theme", "light").await.unwrap();
-        assert_eq!(read_app_settings(&pool).await.unwrap().theme, "light");
+        write_app_setting(&pool, "close-to-tray", "true")
+            .await
+            .unwrap();
+        let settings = read_app_settings(&pool).await.unwrap();
+        assert_eq!(settings.theme, "light");
+        assert!(settings.close_to_tray);
         assert!(
             write_app_setting(&pool, "spotify-token", "secret")
                 .await

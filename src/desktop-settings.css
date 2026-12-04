@@ -1,0 +1,73 @@
+.desktop-settings-card {
+  margin-top: 24px;
+}
+
+.management-card .desktop-setting-row {
+  align-items: center;
+  border-top: 1px solid #333;
+  display: flex;
+  justify-content: space-between;
+  min-height: 68px;
+  padding: 10px 16px;
+}
+
+.management-card .desktop-setting-row span {
+  display: grid;
+  gap: 5px;
+}
+
+.management-card .desktop-setting-row small,
+.desktop-shortcuts {
+  color: #aaa;
+  font-size: 13px;
+}
+
+.management-card .desktop-setting-row input[type="checkbox"] {
+  appearance: none;
+  background: #4a4a4a;
+  border: 0;
+  border-radius: 999px;
+  cursor: pointer;
+  flex: 0 0 auto;
+  height: 24px;
+  margin: 0;
+  position: relative;
+  transition: background-color 120ms ease;
+  width: 42px;
+}
+
+.management-card .desktop-setting-row input[type="checkbox"]::before {
+  background: #fff;
+  border-radius: 50%;
+  content: "";
+  height: 18px;
+  left: 3px;
+  position: absolute;
+  top: 3px;
+  transition: transform 120ms ease;
+  width: 18px;
+}
+
+.management-card .desktop-setting-row input[type="checkbox"]:checked {
+  background: #1ed760;
+}
+
+.management-card .desktop-setting-row input[type="checkbox"]:checked::before {
+  transform: translateX(18px);
+}
+
+.management-card .desktop-setting-row input[type="checkbox"]:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 3px;
+}
+
+.management-card .desktop-setting-row input[type="checkbox"]:disabled {
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.desktop-shortcuts {
+  border-top: 1px solid #333;
+  margin: 0;
+  padding: 14px 16px;
+}
