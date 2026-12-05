@@ -279,7 +279,7 @@ export default function DataManagement({ profileId, onProfileChange }: { profile
           {reconciliation.isLoading && <p role="status">{t("Loading reconciliation review…")}</p>}
           {reconciliation.isError && <p role="alert">{String(reconciliation.error)} <button onClick={() => void reconciliation.refetch()}>{t("Retry")}</button></p>}
           {reconciliation.data?.length === 0 && <p>{t("No unresolved reconciliation outcomes.")}</p>}
-          {reconciliation.data?.map((item) => <div className="managed-import" key={item.officialStreamId}>
+          {reconciliation.data?.map((item) => <div className="managed-import" key={`${item.officialStreamId}:${item.estimatedStreamId ?? "none"}`}>
             <div><strong>{t(item.outcome)} · {item.officialTitle}</strong><small>{new Date(item.officialEndedAt).toLocaleString()} · {item.officialDurationMs.toLocaleString()} ms · {item.officialSource}<br />{item.estimatedTitle ?? t("No estimated match")}{item.estimatedEndedAt ? ` · ${new Date(item.estimatedEndedAt).toLocaleString()} · ${item.estimatedDurationMs?.toLocaleString()} ms · ${item.estimatedSource}` : ""}{item.estimatedDurationMs !== null && item.estimatedDurationMs !== undefined ? ` · ${t("Duration difference")}: ${Math.abs(item.officialDurationMs - item.estimatedDurationMs).toLocaleString()} ms` : ""}</small></div>
             {item.estimatedStreamId !== null && ["POSSIBLE_MATCH", "CONFLICT"].includes(item.outcome) && <button type="button" disabled={busy} onClick={() => void previewReconciliation(item)}>{t("Preview reconciliation")}</button>}
             <span>{item.outcome === "CONFLICT" ? t("Review required") : t("Needs review")}</span>
