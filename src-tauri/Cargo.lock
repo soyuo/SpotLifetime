@@ -4434,8 +4434,10 @@ dependencies = [
 name = "spotlifetime"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "futures-util",
  "keyring",
+ "minisign-verify",
  "reqwest 0.12.28",
  "rusqlite",
  "serde",
