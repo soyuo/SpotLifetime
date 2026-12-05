@@ -1481,7 +1481,7 @@ async fn refresh_analytics_rollups_tx(
         .execute(&mut **tx)
         .await
         .map_err(|error| error.to_string())?;
-    sqlx::query("INSERT INTO profile_media_stats(profile_id,media_id,plays,listening_ms,valid_30s) SELECT s.profile_id,s.media_id,COUNT(*),COALESCE(SUM(s.ms_played),0),SUM(CASE WHEN s.ms_played>=30000 THEN 1 ELSE 0 END) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status='CONFIRMED' AND m.media_type='MUSIC' GROUP BY s.profile_id,s.media_id")
+    sqlx::query("INSERT INTO profile_media_stats(profile_id,media_id,plays,listening_ms,valid_30s,skipped,first_played,last_played,listening_days) SELECT s.profile_id,s.media_id,COUNT(*),COALESCE(SUM(s.ms_played),0),SUM(CASE WHEN s.ms_played>=30000 THEN 1 ELSE 0 END),SUM(CASE WHEN s.skipped=1 THEN 1 ELSE 0 END),MIN(s.ended_at),MAX(s.ended_at),COUNT(DISTINCT substr(s.ended_at,1,10)) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status='CONFIRMED' AND m.media_type='MUSIC' GROUP BY s.profile_id,s.media_id")
         .bind(profile_id)
         .execute(&mut **tx)
         .await
@@ -1791,6 +1791,14 @@ pub async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::Error> {
             .execute(&mut *tx)
             .await?;
     }
+    if version < 9 {
+        sqlx::raw_sql("ALTER TABLE profile_media_stats ADD COLUMN skipped INTEGER NOT NULL DEFAULT 0; ALTER TABLE profile_media_stats ADD COLUMN first_played TEXT; ALTER TABLE profile_media_stats ADD COLUMN last_played TEXT; ALTER TABLE profile_media_stats ADD COLUMN listening_days INTEGER NOT NULL DEFAULT 0")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("INSERT INTO schema_migrations(version) VALUES (9)")
+            .execute(&mut *tx)
+            .await?;
+    }
     tx.commit().await
 }
 
@@ -2073,6 +2081,45 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn profile_media_rollup_keeps_detail_metrics_profile_scoped() {
+        let pool = memory_db().await;
+        migrate(&pool).await.unwrap();
+        create_profile(&pool, "p", "Profile").await.unwrap();
+        create_profile(&pool, "other", "Other").await.unwrap();
+        let history = br#"[{"ts":"2024-01-02T03:04:05Z","ms_played":60000,"master_metadata_track_name":"Track A","master_metadata_album_artist_name":"Artist A","master_metadata_album_album_name":"Album A","spotify_track_uri":"spotify:track:a","skipped":false},{"ts":"2024-01-04T03:04:05Z","ms_played":30000,"master_metadata_track_name":"Track A","master_metadata_album_artist_name":"Artist A","master_metadata_album_album_name":"Album A","spotify_track_uri":"spotify:track:a","skipped":true}]"#;
+        import_history(&pool, "p", "detail.json", history)
+            .await
+            .unwrap();
+        ensure_analytics_rollups(&pool, "p").await.unwrap();
+
+        let metrics = sqlx::query_as::<_, (i64, i64, i64, Option<String>, Option<String>, i64)>(
+            "SELECT stats.plays,stats.listening_ms,stats.skipped,stats.first_played,stats.last_played,stats.listening_days FROM profile_media_stats stats JOIN media_items m ON m.id=stats.media_id WHERE stats.profile_id=? AND m.title=?",
+        )
+        .bind("p")
+        .bind("Track A")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            metrics,
+            (
+                2,
+                90_000,
+                1,
+                Some("2024-01-02T03:04:05Z".to_owned()),
+                Some("2024-01-04T03:04:05Z".to_owned()),
+                2
+            )
+        );
+        let other_count: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM profile_media_stats WHERE profile_id='other'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(other_count, 0);
+    }
+
+    #[tokio::test]
     async fn app_settings_survive_reads_and_reject_unknown_keys() {
         let pool = memory_db().await;
         migrate(&pool).await.unwrap();
@@ -2227,7 +2274,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(version, version_before_repeat);
-        assert!(version >= 8);
+        assert!(version >= 9);
 
         let profile = sqlx::query("INSERT INTO profiles(id,name) VALUES ('p1','Local')")
             .execute(&pool)
@@ -2258,7 +2305,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(index_count, 1);
-        assert_eq!(version, 8);
+        assert_eq!(version, 9);
     }
 
     #[tokio::test]
