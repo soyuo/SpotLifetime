@@ -1523,7 +1523,7 @@ mod ipc_workflow_tests {
     }
 
     #[tokio::test]
-    async fn ipc_import_updates_the_profile_overview() {
+    async fn native_ipc_backup_restore_reopen_preserves_imported_profile() {
         let directory = tempfile::tempdir().unwrap();
         let database_path = directory.path().join("workflow.sqlite");
         let pool = SqlitePoolOptions::new()

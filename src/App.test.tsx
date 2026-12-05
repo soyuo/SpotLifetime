@@ -1,14 +1,27 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 
-vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), isTauri: () => false }));
-vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn() }));
-vi.mock("@tauri-apps/plugin-dialog", () => ({ open: vi.fn() }));
+const { invokeMock, openMock } = vi.hoisted(() => ({ invokeMock: vi.fn(), openMock: vi.fn() }));
+vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock, isTauri: () => true }));
+vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ open: openMock }));
 
 describe("onboarding appearance", () => {
   beforeEach(() => {
     localStorage.clear();
+    invokeMock.mockReset();
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "get_app_settings") return Promise.resolve({ theme: "dark", timeFormat: "24h", listeningUnit: "hours", language: "en", spotifyClientId: "", spotifyLiveTracking: false });
+      if (command === "import_history_file") return Promise.resolve({ total: 2, inserted: 2, errors: 0, skipped: false });
+      if (command === "get_profile_integrity_summary") return Promise.resolve({ confirmedRecords: 2, estimatedRecords: 0, reconciledRecords: 0, conflictedRecords: 0, suspectedDuplicateRecords: 0, missingTitleRecords: 0, unknownMediaRecords: 0, firstListened: null, lastListened: null, databaseSizeBytes: 0, integrityResult: "ok", lastIntegrityCheck: null });
+      if (command === "get_automatic_backup_status") return Promise.resolve({ enabled: false, cadence: "daily", directory: "", lastSuccessAt: null, nextRunAt: null, lastError: null, activeJobId: null });
+      if (command === "get_desktop_settings") return Promise.resolve({ closeToTray: false, launchOnStartup: false });
+      if (command === "list_local_profiles") return Promise.resolve([{ id: "default", name: "My listening history" }]);
+      return Promise.resolve([]);
+    });
+    openMock.mockReset().mockResolvedValue("synthetic-history.json");
     Object.defineProperty(window, "matchMedia", {
       configurable: true,
       value: vi.fn().mockReturnValue({ matches: false, addEventListener: vi.fn(), removeEventListener: vi.fn() }),
@@ -26,5 +39,22 @@ describe("onboarding appearance", () => {
     expect(lightTheme.getAttribute("aria-pressed")).toBe("true");
     expect(localStorage.getItem("appearance")).toBe("light");
     expect(document.documentElement.dataset.theme).toBe("light");
+  });
+
+  it("completes first-run import and reaches the library and settings", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><App /></QueryClientProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "Get Started" }));
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.click(screen.getByRole("button", { name: "Choose history file" }));
+
+    expect(await screen.findByText("2 records saved · 0 invalid rows skipped")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Continue" }));
+    fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
+    fireEvent.click(screen.getByRole("button", { name: "Open SpotLifetime" }));
+
+    fireEvent.click(await screen.findByRole("button", { name: /Settings/ }));
+    expect(await screen.findByRole("heading", { name: "Profiles & privacy" })).toBeTruthy();
+    expect(invokeMock).toHaveBeenCalledWith("import_history_file", expect.objectContaining({ profileId: "default", path: "synthetic-history.json" }));
   });
 });
