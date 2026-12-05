@@ -4,17 +4,29 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { isAppLanguage, useI18n } from "./i18n";
 import { invalidateLocalData } from "./query-client";
+import "./integrity.css";
 import { UpdaterSettings } from "./UpdaterSettings";
 
 type Profile = { id: string; name: string };
 type ImportFile = { id: string; filename: string; importedAt: string; recordCount: number; errorCount: number };
 type DesktopSettings = { closeToTray: boolean; launchOnStartup: boolean };
+type IntegritySummary = {
+  confirmedRecords: number; estimatedRecords: number; reconciledRecords: number; conflictedRecords: number;
+  suspectedDuplicateRecords: number; missingTitleRecords: number; unknownMediaRecords: number;
+  firstListened: string | null; lastListened: string | null; databaseSizeBytes: number; integrityResult: string; lastIntegrityCheck: string | null;
+};
+type ReconciliationItem = {
+  outcome: string; officialStreamId: number; estimatedStreamId: number | null;
+  officialTitle: string; estimatedTitle: string | null; officialEndedAt: string; estimatedEndedAt: string | null;
+};
 
 export default function DataManagement({ profileId, onProfileChange }: { profileId: string; onProfileChange: (id: string) => void }) {
   const { language, changeLanguage, t } = useI18n();
   const client = useQueryClient();
   const profiles = useQuery({ queryKey: ["local-profiles"], queryFn: () => isTauri() ? invoke<Profile[]>("list_local_profiles") : Promise.reject(new Error(t("Open SpotLifetime to manage local data."))) });
   const imports = useQuery({ queryKey: ["profile-imports", profileId], queryFn: () => invoke<ImportFile[]>("list_profile_imports", { profileId }), enabled: isTauri() });
+  const integrity = useQuery({ queryKey: ["profile-integrity", profileId], queryFn: () => invoke<IntegritySummary>("get_profile_integrity_summary", { profileId }), enabled: isTauri() });
+  const reconciliation = useQuery({ queryKey: ["reconciliation-review", profileId], queryFn: () => invoke<ReconciliationItem[]>("get_reconciliation_review", { profileId }), enabled: isTauri() });
   const desktop = useQuery({ queryKey: ["desktop-settings"], queryFn: () => invoke<DesktopSettings>("get_desktop_settings"), enabled: isTauri() });
   const [newName, setNewName] = useState("");
   const [rename, setRename] = useState("");
@@ -114,6 +126,20 @@ export default function DataManagement({ profileId, onProfileChange }: { profile
     finally { setBusy(false); }
   }
 
+  async function retryImport() {
+    const selected = await open({ multiple: false, filters: [{ name: "Spotify history", extensions: ["json", "zip"] }] });
+    if (!selected || Array.isArray(selected)) return;
+    setBusy(true);
+    try {
+      const taskId = crypto.randomUUID();
+      const result = await invoke<{ inserted: number; skipped: boolean; errors: number }>("import_history_file", { profileId, taskId, path: selected });
+      await invalidateLocalData(client);
+      await imports.refetch();
+      setMessage(result.skipped ? "This file was already imported; no duplicate records were added." : `Import finished: ${result.inserted} added, ${result.errors} errors.`);
+    } catch (error) { setMessage(String(error)); }
+    finally { setBusy(false); }
+  }
+
   async function changeProfileName() {
     setBusy(true);
     try {
@@ -151,8 +177,34 @@ export default function DataManagement({ profileId, onProfileChange }: { profile
       {profiles.isError && <div role="alert" className="empty-state">{String(profiles.error)} <button onClick={() => void profiles.refetch()}>{t("Retry")}</button></div>}
       {profiles.data && <>
         <div className="management-card"><h2>Active profile</h2><label>Profile<select value={profileId} onChange={(event) => onProfileChange(event.target.value)}>{profiles.data.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}</select></label><label>Rename profile<input value={rename} onChange={(event) => setRename(event.target.value)} maxLength={80}/></label><button disabled={busy || !rename.trim()} onClick={() => void changeProfileName()}>{t("Save name")}</button><button className="danger-button" disabled={busy || profiles.data.length < 2} onClick={() => void removeProfile()}>{t("Delete profile and history")}</button><div className="management-divider"/><h2>{t("Create profile")}</h2><label>{t("Profile name")}<input value={newName} onChange={(event) => setNewName(event.target.value)} maxLength={80}/></label><button disabled={busy || !newName.trim()} onClick={() => void createProfile()}>{t("Create profile")}</button></div>
+        <div className="management-card"><h2>{t("Data integrity")}</h2>
+          {integrity.isLoading && <p role="status">{t("Checking profile data…")}</p>}
+          {integrity.isError && <p role="alert">{String(integrity.error)} <button onClick={() => void integrity.refetch()}>{t("Retry")}</button></p>}
+          {integrity.data && <dl className="integrity-summary">
+            <div><dt>{t("Confirmed records")}</dt><dd>{integrity.data.confirmedRecords.toLocaleString()}</dd></div>
+            <div><dt>{t("Estimated records")}</dt><dd>{integrity.data.estimatedRecords.toLocaleString()}</dd></div>
+            <div><dt>{t("Reconciled records")}</dt><dd>{integrity.data.reconciledRecords.toLocaleString()}</dd></div>
+            <div><dt>{t("Conflicted records")}</dt><dd>{integrity.data.conflictedRecords.toLocaleString()}</dd></div>
+            <div><dt>{t("Possible duplicate records")}</dt><dd>{integrity.data.suspectedDuplicateRecords.toLocaleString()}</dd></div>
+            <div><dt>{t("Missing titles")}</dt><dd>{integrity.data.missingTitleRecords.toLocaleString()}</dd></div>
+            <div><dt>{t("Unknown media")}</dt><dd>{integrity.data.unknownMediaRecords.toLocaleString()}</dd></div>
+            <div><dt>{t("Database size")}</dt><dd>{(integrity.data.databaseSizeBytes / 1048576).toFixed(1)} MB</dd></div>
+            <div><dt>{t("Coverage")}</dt><dd>{integrity.data.firstListened ?? "—"} — {integrity.data.lastListened ?? "—"}</dd></div>
+            <div><dt>{t("SQLite check")}</dt><dd>{integrity.data.integrityResult}</dd></div>
+            <div><dt>{t("Last integrity check")}</dt><dd>{integrity.data.lastIntegrityCheck ? new Date(`${integrity.data.lastIntegrityCheck.replace(" ", "T")}Z`).toLocaleString() : t("Not checked yet")}</dd></div>
+          </dl>}
+        </div>
+        <div className="management-card"><h2>{t("Reconciliation review")}</h2>
+          {reconciliation.isLoading && <p role="status">{t("Loading reconciliation review…")}</p>}
+          {reconciliation.isError && <p role="alert">{String(reconciliation.error)} <button onClick={() => void reconciliation.refetch()}>{t("Retry")}</button></p>}
+          {reconciliation.data?.length === 0 && <p>{t("No unresolved reconciliation outcomes.")}</p>}
+          {reconciliation.data?.map((item) => <div className="managed-import" key={item.officialStreamId}>
+            <div><strong>{t(item.outcome)} · {item.officialTitle}</strong><small>{new Date(item.officialEndedAt).toLocaleString()} · {item.estimatedTitle ?? t("No estimated match")}{item.estimatedEndedAt ? ` · ${new Date(item.estimatedEndedAt).toLocaleString()}` : ""}</small></div>
+            <span>{item.outcome === "CONFLICT" ? t("Review required") : t("Needs review")}</span>
+          </div>)}
+        </div>
         <div className="management-card"><h2>{t("Local backup")}</h2><p>{t("Create or restore a full local backup, or export this profile’s play history as JSON or CSV.")}</p><button disabled={busy} onClick={() => void saveBackup()}>{t("Create full backup")}</button><button disabled={busy} onClick={() => void restoreBackup()}>{t("Restore backup")}</button><button disabled={busy} onClick={() => void verifyDatabase()}>{t("Check database integrity")}</button><button disabled={busy} onClick={() => void saveExport()}>{t("Export profile history")}</button><button disabled={busy} onClick={() => void saveCsvExport()}>{t("Export CSV")}</button></div>
-        <div className="management-card"><h2>{t("Imported files")}</h2>{imports.isLoading && <p role="status">{t("Loading imported files…")}</p>}{imports.isError && <p role="alert">{String(imports.error)} <button onClick={() => void imports.refetch()}>{t("Retry")}</button></p>}{imports.data?.length === 0 && <p>{t("No imported files for this profile.")}</p>}{imports.data?.map((file) => <div className="managed-import" key={`${file.id}:${file.filename}`}><div><strong>{file.filename}</strong><small>{new Date(file.importedAt).toLocaleString()} · {file.recordCount.toLocaleString()} records · {file.errorCount} errors</small></div><button className="danger-button" disabled={busy} onClick={() => void removeImport(file)}>{t("Remove")}</button></div>)}</div>
+        <div className="management-card"><h2>{t("Imported files")}</h2><button disabled={busy} onClick={() => void retryImport()}>{t("Choose history file to retry or import")}</button>{imports.isLoading && <p role="status">{t("Loading imported files…")}</p>}{imports.isError && <p role="alert">{String(imports.error)} <button onClick={() => void imports.refetch()}>{t("Retry")}</button></p>}{imports.data?.length === 0 && <p>{t("No imported files for this profile.")}</p>}{imports.data?.map((file) => <div className="managed-import" key={`${file.id}:${file.filename}`}><div><strong>{file.filename}</strong><small>{new Date(file.importedAt).toLocaleString()} · {file.recordCount.toLocaleString()} records · {file.errorCount} errors</small></div><button className="danger-button" disabled={busy} onClick={() => void removeImport(file)}>{t("Remove")}</button></div>)}</div>
       </>}
     </>}
     {message && <p role="status" className="management-message">{message}</p>}

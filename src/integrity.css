@@ -1,0 +1,6 @@
+.integrity-summary{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin:0}
+.integrity-summary>div{min-width:0;padding:12px 14px;background:#181818;border:1px solid #303030;border-radius:8px}
+.integrity-summary dt{color:#a7a7a7;font-size:12px}
+.integrity-summary dd{margin:6px 0 0;color:#fff;font-size:14px;font-weight:600;overflow-wrap:anywhere}
+.managed-import small{overflow-wrap:anywhere}
+@media(max-width:700px){.integrity-summary{grid-template-columns:1fr}}
