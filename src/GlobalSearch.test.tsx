@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import axe from "axe-core";
 import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -41,6 +42,14 @@ describe("global search command palette", () => {
     const requests = invokeMock.mock.calls.filter(([command]) => command === "get_catalog_page");
     expect(requests).toHaveLength(3);
     for (const [, args] of requests) expect(args).toMatchObject({ profileId: "profile-a", search: "Night Drive", limit: 5, offset: 0 });
+  });
+
+  it("has no automated axe violations while the search palette is open", async () => {
+    renderSearch();
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    await screen.findByRole("dialog", { name: "Global search" });
+    const results = await axe.run(document.body, { rules: { "color-contrast": { enabled: false } } });
+    expect(results.violations.map(violation => ({ id: violation.id, nodes: violation.nodes.map(node => node.html) }))).toEqual([]);
   });
 
   it("selects a page with Enter and keeps recent searches clearable", async () => {
