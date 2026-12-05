@@ -235,6 +235,7 @@ const korean: Record<string, string> = {
 
 Object.assign(korean, {
   "Data integrity": "데이터 무결성",
+  "Rebuild statistics": "통계 다시 계산",
   "Checking profile data…": "프로필 데이터를 확인하는 중…",
   "Confirmed records": "확정된 기록",
   "Estimated records": "추정 기록",

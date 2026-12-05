@@ -96,6 +96,34 @@ pub struct ProfileIntegritySummary {
 
 #[derive(serde::Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
+pub struct StatisticsRebuildPreview {
+    pub stream_records: i64,
+    pub confirmed_records: i64,
+    pub estimated_records: i64,
+}
+
+pub async fn preview_profile_statistics_rebuild(
+    pool: &SqlitePool,
+    profile_id: &str,
+) -> Result<StatisticsRebuildPreview, String> {
+    sqlx::query_as::<_, StatisticsRebuildPreview>(
+        "SELECT COUNT(*) AS stream_records, COALESCE(SUM(CASE WHEN status='CONFIRMED' THEN 1 ELSE 0 END),0) AS confirmed_records, COALESCE(SUM(CASE WHEN status='ESTIMATED' THEN 1 ELSE 0 END),0) AS estimated_records FROM streams WHERE profile_id=?",
+    )
+    .bind(profile_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|error| error.to_string())
+}
+
+pub async fn rebuild_profile_statistics(pool: &SqlitePool, profile_id: &str) -> Result<(), String> {
+    let mut tx = pool.begin().await.map_err(|error| error.to_string())?;
+    refresh_analytics_rollups_tx(&mut tx, profile_id).await?;
+    tx.commit().await.map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+#[derive(serde::Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
 pub struct ReconciliationReviewItem {
     pub outcome: String,
     pub official_stream_id: i64,
@@ -2502,6 +2530,32 @@ mod tests {
             summary.last_integrity_check.as_deref(),
             Some("2026-12-05 12:00:00")
         );
+        let preview = preview_profile_statistics_rebuild(&pool, "p")
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                preview.stream_records,
+                preview.confirmed_records,
+                preview.estimated_records
+            ),
+            (5, 2, 1)
+        );
+        sqlx::query("DELETE FROM profile_media_stats WHERE profile_id='p'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        rebuild_profile_statistics(&pool, "p").await.unwrap();
+        let rebuilt: i64 =
+            sqlx::query_scalar("SELECT SUM(plays) FROM profile_media_stats WHERE profile_id='p'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        let expected: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id='p' AND s.status='CONFIRMED' AND m.media_type='MUSIC'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(rebuilt, expected);
     }
 
     #[tokio::test]

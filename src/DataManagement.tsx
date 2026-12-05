@@ -115,6 +115,20 @@ export default function DataManagement({ profileId, onProfileChange }: { profile
     finally { setBusy(false); }
   }
 
+  async function rebuildStatistics() {
+    setBusy(true);
+    try {
+      const preview = await invoke<{ streamRecords: number; confirmedRecords: number; estimatedRecords: number }>("preview_profile_statistics_rebuild", { profileId });
+      const accepted = window.confirm(`Rebuild statistics for ${preview.streamRecords.toLocaleString()} records (${preview.confirmedRecords.toLocaleString()} confirmed, ${preview.estimatedRecords.toLocaleString()} estimated)? Listening history will not be changed.`);
+      if (!accepted) return;
+      await invoke("rebuild_profile_statistics", { profileId, jobId: crypto.randomUUID() });
+      await invalidateLocalData(client);
+      await Promise.all([integrity.refetch(), reconciliation.refetch()]);
+      setMessage("Statistics rebuilt. Source listening records were not changed.");
+    } catch (error) { setMessage(String(error)); }
+    finally { setBusy(false); }
+  }
+
   async function removeImport(file: ImportFile) {
     if (!window.confirm(`Remove import “${file.filename}”? Records shared with another import will be kept.`)) return;
     setBusy(true);
@@ -193,6 +207,7 @@ export default function DataManagement({ profileId, onProfileChange }: { profile
             <div><dt>{t("SQLite check")}</dt><dd>{integrity.data.integrityResult}</dd></div>
             <div><dt>{t("Last integrity check")}</dt><dd>{integrity.data.lastIntegrityCheck ? new Date(`${integrity.data.lastIntegrityCheck.replace(" ", "T")}Z`).toLocaleString() : t("Not checked yet")}</dd></div>
           </dl>}
+          <button disabled={busy || integrity.isLoading} onClick={() => void rebuildStatistics()}>{t("Rebuild statistics")}</button>
         </div>
         <div className="management-card"><h2>{t("Reconciliation review")}</h2>
           {reconciliation.isLoading && <p role="status">{t("Loading reconciliation review…")}</p>}
