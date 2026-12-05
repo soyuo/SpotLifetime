@@ -39,6 +39,14 @@
   color-scheme: light;
 }
 
+:root[data-theme="light"] {
+  --app-accent: #007a33;
+  --app-accent-foreground: #fff;
+}
+:root[data-theme="light"][data-accent="blue"] { --app-accent: #0056b3; }
+:root[data-theme="light"][data-accent="purple"] { --app-accent: #6f35b5; }
+:root[data-theme="light"][data-accent="orange"] { --app-accent: #994d00; }
+
 html, body, #root { min-height: 100%; background: var(--app-bg); color: var(--app-text); }
 :root[data-theme="light"] .onboarding { background: var(--app-bg); color: var(--app-text); }
 :root[data-theme="light"] .theme-light { background: var(--app-bg); color: var(--app-text); }
