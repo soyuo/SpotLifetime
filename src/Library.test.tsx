@@ -137,6 +137,8 @@ describe("library workflows", () => {
     expect(screen.getByRole("dialog", { name: "Fixture Track" })).toBeTruthy();
     const close = screen.getByRole("button", { name: closeLabel });
     expect(document.activeElement).toBe(close);
+    const results = await axe.run(document.body, { rules: { "color-contrast": { enabled: false } } });
+    expect(results.violations.map(violation => ({ id: violation.id, nodes: violation.nodes.map(node => node.html) }))).toEqual([]);
     fireEvent.keyDown(close, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(opener);

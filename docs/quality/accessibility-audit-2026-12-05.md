@@ -34,3 +34,7 @@ The light-theme accent colors were also too low-contrast for focus indicators. L
 The overview yearly activity chart keeps its compact visual form and now provides an expandable semantic table with year, listening time, and play counts. The daily heatmap exposes labeled list items for each date and minute value plus an expandable table with every day, listening time, and play count; this gives the color scale a non-color alternative.
 
 The detailed analytics bars already expose labeled values as list items, and its weekday/hour heatmap exposes labeled grid cells. This change does not constitute a full screen-reader compatibility review or WCAG AA assessment.
+
+## Automated component checks — 2026-12-06
+
+The axe-core jsdom suite now checks the onboarding welcome and Settings surfaces, the Overview, the open global-search palette, and the open catalog-detail dialog in English and Korean. The catalog dialog check is run while its initial-focus behavior is active. CSS color contrast is excluded from axe in jsdom because it does not render styles; `pnpm test:accessibility-colors` separately checks the declared dark/light theme tokens. These checks do not replace a manual keyboard, screen-reader, zoom, or reflow assessment, and do not establish WCAG AA conformance.
