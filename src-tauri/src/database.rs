@@ -201,7 +201,13 @@ pub struct ManagedImport {
     pub filename: String,
     pub imported_at: String,
     pub record_count: i64,
+    pub total_count: i64,
+    pub inserted_count: i64,
+    pub duplicate_count: i64,
     pub error_count: i64,
+    pub reconciled_count: i64,
+    pub status: String,
+    pub error_details: Option<String>,
 }
 
 #[derive(serde::Serialize, sqlx::FromRow)]
@@ -305,7 +311,7 @@ pub async fn list_imports(
     pool: &SqlitePool,
     profile_id: &str,
 ) -> Result<Vec<ManagedImport>, String> {
-    sqlx::query_as("SELECT i.id,ifile.filename,COALESCE(i.completed_at,i.started_at) AS imported_at,ifile.processed_count AS record_count,i.error_count FROM imports i JOIN import_files ifile ON ifile.import_id=i.id WHERE i.profile_id=? ORDER BY i.started_at DESC,ifile.filename")
+    sqlx::query_as("SELECT i.id,ifile.filename,COALESCE(i.completed_at,i.started_at) AS imported_at,ifile.processed_count AS record_count,i.total_count,i.inserted_count,i.duplicate_count,i.error_count,i.reconciled_count,i.status,(SELECT group_concat(e.message, '; ') FROM import_errors e WHERE e.import_id=i.id AND e.import_file_id=ifile.id) AS error_details FROM imports i JOIN import_files ifile ON ifile.import_id=i.id WHERE i.profile_id=? ORDER BY i.started_at DESC,ifile.filename")
         .bind(profile_id).fetch_all(pool).await.map_err(|e| e.to_string())
 }
 
@@ -2578,6 +2584,34 @@ mod tests {
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].outcome, "UNMATCHED");
         assert_eq!(rows[0].official_title, "Review track");
+    }
+
+    #[tokio::test]
+    async fn import_history_lists_counts_status_and_file_errors() {
+        let pool = memory_db().await;
+        migrate(&pool).await.unwrap();
+        create_profile(&pool, "p", "Profile").await.unwrap();
+        sqlx::query("INSERT INTO imports(id,profile_id,source,total_count,inserted_count,duplicate_count,error_count,reconciled_count,status) VALUES('i','p','SPOTIFY_EXTENDED_EXPORT',4,2,1,1,0,'PARTIALLY_COMPLETED')")
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO import_files(id,import_id,filename,sha256,file_size,processed_count,status) VALUES('f','i','history.json','hash',100,3,'PARTIALLY_COMPLETED')")
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO import_errors(import_id,import_file_id,record_index,error_code,message) VALUES('i','f',3,'INVALID_ROW','Missing timestamp')")
+            .execute(&pool).await.unwrap();
+
+        let rows = list_imports(&pool, "p").await.unwrap();
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(row.status, "PARTIALLY_COMPLETED");
+        assert_eq!(
+            (
+                row.total_count,
+                row.inserted_count,
+                row.duplicate_count,
+                row.error_count
+            ),
+            (4, 2, 1, 1)
+        );
+        assert_eq!(row.error_details.as_deref(), Some("Missing timestamp"));
     }
 
     #[tokio::test]

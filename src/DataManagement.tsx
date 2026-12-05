@@ -8,7 +8,7 @@ import "./integrity.css";
 import { UpdaterSettings } from "./UpdaterSettings";
 
 type Profile = { id: string; name: string };
-type ImportFile = { id: string; filename: string; importedAt: string; recordCount: number; errorCount: number };
+type ImportFile = { id: string; filename: string; importedAt: string; recordCount: number; totalCount: number; insertedCount: number; duplicateCount: number; errorCount: number; reconciledCount: number; status: string; errorDetails: string | null };
 type DesktopSettings = { closeToTray: boolean; launchOnStartup: boolean };
 type IntegritySummary = {
   confirmedRecords: number; estimatedRecords: number; reconciledRecords: number; conflictedRecords: number;
@@ -219,7 +219,7 @@ export default function DataManagement({ profileId, onProfileChange }: { profile
           </div>)}
         </div>
         <div className="management-card"><h2>{t("Local backup")}</h2><p>{t("Create or restore a full local backup, or export this profile’s play history as JSON or CSV.")}</p><button disabled={busy} onClick={() => void saveBackup()}>{t("Create full backup")}</button><button disabled={busy} onClick={() => void restoreBackup()}>{t("Restore backup")}</button><button disabled={busy} onClick={() => void verifyDatabase()}>{t("Check database integrity")}</button><button disabled={busy} onClick={() => void saveExport()}>{t("Export profile history")}</button><button disabled={busy} onClick={() => void saveCsvExport()}>{t("Export CSV")}</button></div>
-        <div className="management-card"><h2>{t("Imported files")}</h2><button disabled={busy} onClick={() => void retryImport()}>{t("Choose history file to retry or import")}</button>{imports.isLoading && <p role="status">{t("Loading imported files…")}</p>}{imports.isError && <p role="alert">{String(imports.error)} <button onClick={() => void imports.refetch()}>{t("Retry")}</button></p>}{imports.data?.length === 0 && <p>{t("No imported files for this profile.")}</p>}{imports.data?.map((file) => <div className="managed-import" key={`${file.id}:${file.filename}`}><div><strong>{file.filename}</strong><small>{new Date(file.importedAt).toLocaleString()} · {file.recordCount.toLocaleString()} records · {file.errorCount} errors</small></div><button className="danger-button" disabled={busy} onClick={() => void removeImport(file)}>{t("Remove")}</button></div>)}</div>
+        <div className="management-card"><h2>{t("Imported files")}</h2><button disabled={busy} onClick={() => void retryImport()}>{t("Choose history file to retry or import")}</button>{imports.isLoading && <p role="status">{t("Loading imported files…")}</p>}{imports.isError && <p role="alert">{String(imports.error)} <button onClick={() => void imports.refetch()}>{t("Retry")}</button></p>}{imports.data?.length === 0 && <p>{t("No imported files for this profile.")}</p>}{imports.data?.map((file) => <div className="managed-import" key={`${file.id}:${file.filename}`}><div><strong>{file.filename}</strong><small>{new Date(file.importedAt).toLocaleString()} · {t(file.status)} · {file.totalCount.toLocaleString()} {t("rows")} · {file.insertedCount} {t("new")} · {file.duplicateCount} {t("duplicates")} · {file.errorCount} {t("errors")} · {file.reconciledCount} {t("reconciled")}</small>{file.errorDetails && <small role="status">{file.errorDetails}</small>}</div><button className="danger-button" disabled={busy} onClick={() => void removeImport(file)}>{t("Remove")}</button></div>)}</div>
       </>}
     </>}
     {message && <p role="status" className="management-message">{message}</p>}
