@@ -52,7 +52,12 @@ fn history_payload(path: &str, bytes: Vec<u8>) -> Result<Vec<u8>, String> {
     let mut records = Vec::new();
     for index in 0..archive.len() {
         let mut entry = archive.by_index(index).map_err(|e| e.to_string())?;
-        if entry.name().to_ascii_lowercase().ends_with(".json") {
+        if entry
+            .name()
+            .map_err(|error| error.to_string())?
+            .to_ascii_lowercase()
+            .ends_with(".json")
+        {
             let mut contents = String::new();
             entry
                 .read_to_string(&mut contents)
