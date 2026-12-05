@@ -1,9 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import Library from "./Library";
 import { LanguageContext, translate, type AppLanguage, useI18n } from "./i18n";
+import { appearanceThemes, isAppearanceTheme, resolveTheme, type AppearanceTheme } from "./theme";
 const bars = [28, 56, 88, 120, 72, 104, 44, 80, 36];
 
 function PrimaryButton({ children, onClick }: { children: React.ReactNode; onClick: () => void }) {
@@ -27,14 +28,33 @@ function App() {
   const [spotifyPlayback, setSpotifyPlayback] = useState<{ state: string; isPlaying: boolean; title: string | null; artist: string | null } | null>(null);
   const [taskId, setTaskId] = useState<string | null>(null);
   const [progress, setProgress] = useState(0);
-  const [theme, setTheme] = useState(() => localStorage.getItem("appearance") ?? "dark");
+  const [theme, setTheme] = useState<AppearanceTheme>(() => {
+    const savedTheme = localStorage.getItem("appearance");
+    return savedTheme && isAppearanceTheme(savedTheme) ? savedTheme : "dark";
+  });
   const [timeFormat, setTimeFormat] = useState(() => localStorage.getItem("time-format") ?? "24h");
   const [timeUnit, setTimeUnit] = useState(() => localStorage.getItem("listening-unit") ?? "hours");
   const [importResult, setImportResult] = useState<{ inserted: number; errors: number } | null>(null);
+  const resolvedTheme = resolveTheme(theme, window.matchMedia("(prefers-color-scheme: light)").matches);
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = resolvedTheme;
+    document.documentElement.style.colorScheme = resolvedTheme;
+  }, [resolvedTheme]);
+  useEffect(() => {
+    if (theme !== "system") return;
+    const media = window.matchMedia("(prefers-color-scheme: light)");
+    const updateTheme = () => {
+      const next = media.matches ? "light" : "dark";
+      document.documentElement.dataset.theme = next;
+      document.documentElement.style.colorScheme = next;
+    };
+    media.addEventListener("change", updateTheme);
+    return () => media.removeEventListener("change", updateTheme);
+  }, [theme]);
   useEffect(() => {
     if (!isTauri()) return;
     void invoke<{ theme: string; timeFormat: string; listeningUnit: string; language: string; spotifyClientId: string; spotifyLiveTracking: boolean }>("get_app_settings").then(settings => {
-      setTheme(settings.theme);
+      if (isAppearanceTheme(settings.theme)) setTheme(settings.theme);
       setTimeFormat(settings.timeFormat);
       setTimeUnit(settings.listeningUnit);
       setSpotifyClientId(settings.spotifyClientId);
@@ -205,16 +225,16 @@ function App() {
 
   const trackerState = !trackingEnabled ? "DISABLED" : /rate limited/i.test(status) ? "RATE_LIMITED" : /reconnect|not connected/i.test(status) ? "DISCONNECTED" : /network|failed to fetch|timed out/i.test(status) ? "OFFLINE" : spotifyPlayback?.state ?? "IDLE";
 
-  if (showLibrary) return <LanguageContext.Provider value={languageContext}><Library openSettingsSignal={openSettingsSignal} /></LanguageContext.Provider>;
+  if (showLibrary) return <LanguageContext.Provider value={languageContext}><Library openSettingsSignal={openSettingsSignal} theme={theme} onThemeChange={(next) => { setTheme(next); persistSetting("theme", next); }} /></LanguageContext.Provider>;
 
   return (
     <LanguageContext.Provider value={languageContext}>
-    <main className={`onboarding theme-${theme}`}>
+    <main className={`onboarding theme-${resolvedTheme}`}>
       <header className="onboarding-header"><div className="brand"><span className="brand-mark">▮▮▮</span> SpotLifetime</div><button className="language" type="button" aria-label={language === "en" ? "Switch to Korean" : "영어로 변경"} onClick={() => changeLanguage(language === "en" ? "ko" : "en")}>{language === "en" ? "한국어" : "English"}　⌄</button></header>
       <section className="onboarding-content" aria-live="polite">
         <StepProgress step={step} count={steps.length} />
         {step === 0 && <div className="hero-bars" aria-hidden="true">{bars.map((height, i) => <i key={i} style={{ height }} />)}</div>}
-        {step === 1 && <div className="appearance-form"><div className="theme-options">{["dark", "light", "system"].map(option => <button key={option} type="button" aria-pressed={theme === option} className={`theme-card ${theme === option ? "selected" : ""}`} onClick={() => { setTheme(option); persistSetting("theme", option); }}><span className={`theme-preview ${option}-preview`} />{option[0].toUpperCase() + option.slice(1)}{theme === option && <b>✓</b>}</button>)}</div><label>{t("Time format")}<div className="segmented">{["12h", "24h"].map(value => <button key={value} type="button" aria-pressed={timeFormat === value} onClick={() => { setTimeFormat(value); persistSetting("time-format", value); }}>{value}</button>)}</div></label><label>{t("Listening time unit")}<div className="segmented">{["minutes", "hours", "days"].map(value => <button key={value} type="button" aria-pressed={timeUnit === value} onClick={() => { setTimeUnit(value); persistSetting("listening-unit", value); }}>{value}</button>)}</div></label></div>}
+        {step === 1 && <div className="appearance-form"><div className="theme-options">{appearanceThemes.map(option => <button key={option} type="button" aria-pressed={theme === option} className={`theme-card ${theme === option ? "selected" : ""}`} onClick={() => { setTheme(option); persistSetting("theme", option); }}><span className={`theme-preview ${option}-preview`} />{t(option === "dark" ? "Dark" : option === "light" ? "Light" : "System")}{theme === option && <b>✓</b>}</button>)}</div><label>{t("Time format")}<div className="segmented">{["12h", "24h"].map(value => <button key={value} type="button" aria-pressed={timeFormat === value} onClick={() => { setTimeFormat(value); persistSetting("time-format", value); }}>{value}</button>)}</div></label><label>{t("Listening time unit")}<div className="segmented">{["minutes", "hours", "days"].map(value => <button key={value} type="button" aria-pressed={timeUnit === value} onClick={() => { setTimeUnit(value); persistSetting("listening-unit", value); }}>{value}</button>)}</div></label></div>}
         {step === 2 && <div className="import-box"><p>{t("Select a Spotify Extended Streaming History JSON or ZIP file. Data is imported only into your local database.")}</p><button type="button" className="primary" onClick={importHistory}>{t("Choose history file")}</button><button type="button" onClick={importHistoryFolder}>{t("Choose extracted history folder")}</button><button type="button" onClick={() => setStep(5)}>{t("Continue without importing")}</button>{status && <p role="status">{status}</p>}</div>}
         {step === 3 && <div className="import-box"><p role="status">{status || t("Preparing import…")}</p><progress max="100" value={progress} aria-label={t("Import progress")} /><button type="button" onClick={() => taskId && invoke("cancel_history_import", { taskId })}>{t("Cancel import")}</button></div>}
         {step === 4 && <div className="import-box"><strong>{t("Import summary")}</strong><p>{importResult ? `${importResult.inserted} records saved · ${importResult.errors} invalid rows skipped` : status || "No history file imported yet."}</p></div>}

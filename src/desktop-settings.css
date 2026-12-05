@@ -4,7 +4,7 @@
 
 .management-card .desktop-setting-row {
   align-items: center;
-  border-top: 1px solid #333;
+  border-top: 1px solid var(--app-border);
   display: flex;
   justify-content: space-between;
   min-height: 68px;
@@ -18,13 +18,13 @@
 
 .management-card .desktop-setting-row small,
 .desktop-shortcuts {
-  color: #aaa;
+  color: var(--app-muted);
   font-size: 13px;
 }
 
 .management-card .desktop-setting-row input[type="checkbox"] {
   appearance: none;
-  background: #4a4a4a;
+  background: var(--app-border-strong);
   border: 0;
   border-radius: 999px;
   cursor: pointer;
@@ -37,7 +37,7 @@
 }
 
 .management-card .desktop-setting-row input[type="checkbox"]::before {
-  background: #fff;
+  background: var(--app-text);
   border-radius: 50%;
   content: "";
   height: 18px;
@@ -57,7 +57,7 @@
 }
 
 .management-card .desktop-setting-row input[type="checkbox"]:focus-visible {
-  outline: 2px solid #fff;
+  outline: 2px solid var(--app-text);
   outline-offset: 3px;
 }
 
@@ -67,10 +67,10 @@
 }
 
 .management-card .desktop-setting-row select {
-  background: #202020;
-  border: 1px solid #535353;
+  background: var(--app-surface);
+  border: 1px solid var(--app-border-strong);
   border-radius: 8px;
-  color: #f5f5f5;
+  color: var(--app-text);
   font: inherit;
   min-height: 40px;
   padding: 0 12px;
@@ -82,7 +82,7 @@
 }
 
 .desktop-shortcuts {
-  border-top: 1px solid #333;
+  border-top: 1px solid var(--app-border);
   margin: 0;
   padding: 14px 16px;
 }
