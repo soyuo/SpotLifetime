@@ -105,10 +105,10 @@ function DailyActivityCalendar({ days, year, t }: { days: Daily[]; year: number;
     weeks[week][date.getUTCDay()] = { date: date.toISOString().slice(0, 10), value: values.get(date.toISOString().slice(0, 10)) ?? 0 };
   }
   const max = Math.max(1, ...values.values());
-  return <div className="analytics-calendar-scroll"><div className="analytics-calendar" role="grid" aria-label={`${t("Daily activity")} ${year}`} style={{ gridTemplateColumns: `repeat(${weeks.length}, 10px)` }}>
+  return <div className="analytics-calendar-scroll"><div className="analytics-calendar" role="list" aria-label={`${t("Daily activity")} ${year}`} style={{ gridTemplateColumns: `repeat(${weeks.length}, 10px)` }}>
     {weeks.flatMap((week, index) => Array.from({ length: 7 }, (_, weekday) => {
       const cell = week?.[weekday];
-      return <span key={`${index}-${weekday}`} role="gridcell" aria-label={cell ? `${cell.date}: ${Math.round(cell.value / 60_000)} ${t("min")}` : t("No date")} title={cell ? `${cell.date}: ${Math.round(cell.value / 60_000)} ${t("min")}` : undefined} style={{ opacity: cell?.value ? 0.2 + 0.8 * cell.value / max : 0.08 }} />;
+      return <span key={`${index}-${weekday}`} role="listitem" aria-label={cell ? `${cell.date}: ${Math.round(cell.value / 60_000)} ${t("min")}` : t("No date")} title={cell ? `${cell.date}: ${Math.round(cell.value / 60_000)} ${t("min")}` : undefined} style={{ opacity: cell?.value ? 0.2 + 0.8 * cell.value / max : 0.08 }} />;
     }))}
   </div></div>;
 }
@@ -202,7 +202,7 @@ export default function Analytics({ profileId }: { profileId: string }) {
     "Playback Behavior": t("Playback Behavior"), "Devices & Platforms": t("Devices & Platforms"), "Period Comparison": t("Period Comparison"),
   };
 
-  return <section className="library-content detailed-analytics">
+  return <section className="library-content detailed-analytics" aria-label={t("Listening Analytics")}>
     <header className="library-heading"><div><h1>{t("Listening Analytics")}</h1><p>{t("Explore six views of your confirmed listening history")}</p></div>
       <div className="analytics-controls"><label>{t("Year")}<select aria-label={t("Analytics year")} value={year} onChange={event => setYear(Number(event.target.value))}>{Array.from({ length: 12 }, (_, index) => currentYear - index).map(value => <option key={value} value={value}>{value}</option>)}</select></label>
         <button disabled={!query.data} onClick={() => query.data && exportCsv(query.data, year)}>{t("Export CSV")}</button></div>
