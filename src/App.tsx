@@ -189,6 +189,20 @@ function App() {
     }
   }
 
+  async function importHistoryFolder() {
+    if (!isTauri()) { setStatus("Folder import requires the SpotLifetime desktop app."); return; }
+    const path = await open({ directory: true, multiple: false });
+    if (!path || Array.isArray(path)) return;
+    const id = crypto.randomUUID();
+    setTaskId(id); setProgress(0); setStep(3); setStatus("Importing history folder…");
+    try {
+      const result = await invoke<{ files: number; inserted: number; errors: number; skipped: number }>("import_history_folder", { profileId: "default", taskId: id, path });
+      setProgress(100); setImportResult({ inserted: result.inserted, errors: result.errors });
+      setStatus(`Processed ${result.files} files; imported ${result.inserted} records, skipped ${result.errors} invalid rows and ${result.skipped} duplicate files.`);
+      setStep(4);
+    } catch (error) { setStatus(String(error)); setStep(2); }
+  }
+
   const trackerState = !trackingEnabled ? "DISABLED" : /rate limited/i.test(status) ? "RATE_LIMITED" : /reconnect|not connected/i.test(status) ? "DISCONNECTED" : /network|failed to fetch|timed out/i.test(status) ? "OFFLINE" : spotifyPlayback?.state ?? "IDLE";
 
   if (showLibrary) return <LanguageContext.Provider value={languageContext}><Library openSettingsSignal={openSettingsSignal} /></LanguageContext.Provider>;
@@ -201,7 +215,7 @@ function App() {
         <StepProgress step={step} count={steps.length} />
         {step === 0 && <div className="hero-bars" aria-hidden="true">{bars.map((height, i) => <i key={i} style={{ height }} />)}</div>}
         {step === 1 && <div className="appearance-form"><div className="theme-options">{["dark", "light", "system"].map(option => <button key={option} type="button" aria-pressed={theme === option} className={`theme-card ${theme === option ? "selected" : ""}`} onClick={() => { setTheme(option); persistSetting("theme", option); }}><span className={`theme-preview ${option}-preview`} />{option[0].toUpperCase() + option.slice(1)}{theme === option && <b>✓</b>}</button>)}</div><label>{t("Time format")}<div className="segmented">{["12h", "24h"].map(value => <button key={value} type="button" aria-pressed={timeFormat === value} onClick={() => { setTimeFormat(value); persistSetting("time-format", value); }}>{value}</button>)}</div></label><label>{t("Listening time unit")}<div className="segmented">{["minutes", "hours", "days"].map(value => <button key={value} type="button" aria-pressed={timeUnit === value} onClick={() => { setTimeUnit(value); persistSetting("listening-unit", value); }}>{value}</button>)}</div></label></div>}
-        {step === 2 && <div className="import-box"><p>{t("Select a Spotify Extended Streaming History JSON or ZIP file. Data is imported only into your local database.")}</p><button type="button" className="primary" onClick={importHistory}>{t("Choose history file")}</button><button type="button" onClick={() => setStep(5)}>{t("Continue without importing")}</button>{status && <p role="status">{status}</p>}</div>}
+        {step === 2 && <div className="import-box"><p>{t("Select a Spotify Extended Streaming History JSON or ZIP file. Data is imported only into your local database.")}</p><button type="button" className="primary" onClick={importHistory}>{t("Choose history file")}</button><button type="button" onClick={importHistoryFolder}>{t("Choose extracted history folder")}</button><button type="button" onClick={() => setStep(5)}>{t("Continue without importing")}</button>{status && <p role="status">{status}</p>}</div>}
         {step === 3 && <div className="import-box"><p role="status">{status || t("Preparing import…")}</p><progress max="100" value={progress} aria-label={t("Import progress")} /><button type="button" onClick={() => taskId && invoke("cancel_history_import", { taskId })}>{t("Cancel import")}</button></div>}
         {step === 4 && <div className="import-box"><strong>{t("Import summary")}</strong><p>{importResult ? `${importResult.inserted} records saved · ${importResult.errors} invalid rows skipped` : status || "No history file imported yet."}</p></div>}
         {step === 5 && <div className="import-box spotify-connect"><p>{t("Live tracking is optional. Your local library works without connecting an account.")}</p><p>{t("Create a Spotify Developer app and register a 127.0.0.1 loopback redirect to use this feature.")}<a href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">{t("Open Spotify Developer Dashboard")}</a></p><label>{t("Spotify app client ID")}<input value={spotifyClientId} onChange={(event) => { setSpotifyClientId(event.target.value); persistSetting("spotify-client-id", event.target.value); }} autoComplete="off" /></label><div className="spotify-actions"><button type="button" onClick={connectSpotify} disabled={spotifyBusy}>{spotifyBusy ? "Waiting for authorization…" : "Connect Spotify"}</button><button type="button" onClick={checkSpotifyPlayback}>{t("Check current playback")}</button><button type="button" onClick={() => invoke("disconnect_spotify").then(() => setStatus("Spotify disconnected; saved tokens removed."), (error) => setStatus(String(error)))}>{t("Disconnect")}</button></div><label><input type="checkbox" checked={trackingEnabled} onChange={(event) => { setTrackingEnabled(event.target.checked); persistSetting("spotify-live-tracking", String(event.target.checked)); }} />{t("Enable optional 30-second playback tracking")}</label><p>Tracker state: {trackerState}</p><p>{t("Captured intervals are marked estimated and are excluded from confirmed listening totals.")}</p>{spotifyPlayback && <p>Now playing: {spotifyPlayback.title ?? "Unknown track"} — {spotifyPlayback.artist ?? "Unknown artist"}</p>}{status && <p role="status">{status}</p>}</div>}

@@ -46,7 +46,7 @@ mod spotify_auth;
 
 #[cfg(test)]
 mod archive_tests {
-    use super::history_payload;
+    use super::{history_json_files, history_payload};
     use std::io::Write;
 
     #[test]
@@ -68,6 +68,20 @@ mod archive_tests {
         let payload = history_payload("history.zip", bytes.into_inner()).unwrap();
         let records: Vec<serde_json::Value> = serde_json::from_slice(&payload).unwrap();
         assert_eq!(records.len(), 2);
+    }
+
+    #[test]
+    fn folder_scan_is_recursive_sorted_and_only_includes_json_files() {
+        let root = tempfile::tempdir().unwrap();
+        let nested = root.path().join("nested");
+        std::fs::create_dir(&nested).unwrap();
+        std::fs::write(root.path().join("b.json"), "[]").unwrap();
+        std::fs::write(nested.join("a.JSON"), "[]").unwrap();
+        std::fs::write(nested.join("notes.txt"), "ignored").unwrap();
+        let files = history_json_files(root.path()).unwrap();
+        assert_eq!(files.len(), 2);
+        assert!(files[0].ends_with("a.JSON"));
+        assert!(files[1].ends_with("b.json"));
     }
 }
 
@@ -139,6 +153,123 @@ async fn import_history_file(
             "Import complete",
             &format!("Added {} records from {}.", summary.inserted, file_name),
         );
+    }
+    result
+}
+
+fn history_json_files(root: &std::path::Path) -> Result<Vec<std::path::PathBuf>, String> {
+    let mut pending = vec![root.to_path_buf()];
+    let mut files = Vec::new();
+    while let Some(directory) = pending.pop() {
+        for entry in std::fs::read_dir(&directory).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let kind = entry.file_type().map_err(|e| e.to_string())?;
+            if kind.is_dir() {
+                pending.push(entry.path());
+            } else if kind.is_file()
+                && entry
+                    .path()
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+            {
+                files.push(entry.path());
+            }
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+#[derive(serde::Serialize)]
+struct FolderImportSummary {
+    files: usize,
+    inserted: i64,
+    errors: i64,
+    skipped: usize,
+}
+
+#[tauri::command]
+async fn import_history_folder(
+    app: tauri::AppHandle,
+    database: tauri::State<'_, sqlx::SqlitePool>,
+    profile_id: String,
+    task_id: String,
+    path: String,
+) -> Result<FolderImportSummary, String> {
+    let files = history_json_files(std::path::Path::new(&path))?;
+    if files.is_empty() {
+        return Err("The selected folder contains no JSON history files.".into());
+    }
+    let cancellation = CANCELLED_IMPORTS.get_or_init(|| Mutex::new(HashSet::new()));
+    let mut summary = FolderImportSummary {
+        files: files.len(),
+        inserted: 0,
+        errors: 0,
+        skipped: 0,
+    };
+    let result = async {
+        for file in files {
+            if cancellation
+                .lock()
+                .map_err(|e| e.to_string())?
+                .contains(&task_id)
+            {
+                return Err("Folder import cancelled; completed files remain imported.".to_owned());
+            }
+            let filename = file
+                .file_name()
+                .and_then(|name| name.to_str())
+                .unwrap_or("history.json")
+                .to_owned();
+            let bytes = std::fs::read(&file).map_err(|e| e.to_string())?;
+            let bytes = history_payload(&filename, bytes)?;
+            let _ = app.emit(
+                "import-progress",
+                ImportProgress {
+                    phase: "validating",
+                    filename: &filename,
+                    total: None,
+                    inserted: None,
+                    errors: None,
+                },
+            );
+            match database::import_history_cancellable(
+                &database,
+                &profile_id,
+                &filename,
+                &bytes,
+                || cancellation.lock().unwrap().contains(&task_id),
+            )
+            .await
+            {
+                Ok(file_summary) => {
+                    summary.inserted += file_summary.inserted;
+                    summary.errors += file_summary.errors;
+                    summary.skipped += usize::from(file_summary.skipped);
+                }
+                Err(error) => {
+                    summary.errors += 1;
+                    let _ = app.emit(
+                        "import-progress",
+                        ImportProgress {
+                            phase: "file-failed",
+                            filename: &filename,
+                            total: None,
+                            inserted: None,
+                            errors: None,
+                        },
+                    );
+                    if error.contains("cancelled") {
+                        return Err(error);
+                    }
+                }
+            }
+        }
+        Ok(summary)
+    }
+    .await;
+    if let Ok(mut ids) = cancellation.lock() {
+        ids.remove(&task_id);
     }
     result
 }
@@ -839,6 +970,7 @@ pub fn run() {
             desktop::get_desktop_settings,
             desktop::set_launch_on_startup,
             import_history_file,
+            import_history_folder,
             cancel_history_import,
             get_listening_statistics,
             get_top_tracks,
