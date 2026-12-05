@@ -10,7 +10,9 @@ The review lists up to 100 unresolved POSSIBLE_MATCH, CONFLICT, and UNMATCHED ou
 
 ## Import recovery
 
-Import file rows retain source name, completion time, accepted record count, and error count. Users can remove a source with provenance-aware deletion. To retry a file, select the original file again in the import flow; content hashes skip already completed imports. Long-running operations expose progress, cancellation, and errors through the job manager. A retryable job is restarted by submitting the original operation again, not by replaying arbitrary stored SQL state.
+Import file rows retain source name, completion time, batch status, total, inserted, duplicate, reconciled, and error counts, plus row-level error messages. Users can remove a source with provenance-aware deletion. To retry a file, select the original file again in the import flow; content hashes skip already completed imports. Long-running operations expose progress, cancellation, and errors through the job manager. A retryable job is restarted by submitting the original operation again, not by replaying arbitrary stored SQL state.
+
+Statistics can be rebuilt after previewing the profile's record totals and confirming the action. Rebuild regenerates derived analytics rollups transactionally; it does not alter imported listening records or reconcile estimates.
 
 ## Export and backup scope
 
