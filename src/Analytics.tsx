@@ -202,7 +202,7 @@ export default function Analytics({ profileId }: { profileId: string }) {
     "Playback Behavior": t("Playback Behavior"), "Devices & Platforms": t("Devices & Platforms"), "Period Comparison": t("Period Comparison"),
   };
 
-  return <section className="library-content detailed-analytics">
+  return <section className="library-content detailed-analytics" aria-label={t("Listening Analytics")}>
     <header className="library-heading"><div><h1>{t("Listening Analytics")}</h1><p>{t("Explore six views of your confirmed listening history")}</p></div>
       <div className="analytics-controls"><label>{t("Year")}<select aria-label={t("Analytics year")} value={year} onChange={event => setYear(Number(event.target.value))}>{Array.from({ length: 12 }, (_, index) => currentYear - index).map(value => <option key={value} value={value}>{value}</option>)}</select></label>
         <button disabled={!query.data} onClick={() => query.data && exportCsv(query.data, year)}>{t("Export CSV")}</button></div>
