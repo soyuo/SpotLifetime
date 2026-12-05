@@ -878,28 +878,59 @@ async fn delete_profile_import_file(
 #[tauri::command]
 async fn export_profile_history(
     database: tauri::State<'_, sqlx::SqlitePool>,
+    jobs: tauri::State<'_, jobs::JobManager>,
     profile_id: String,
     path: String,
+    job_id: String,
 ) -> Result<u64, String> {
-    let records = database::export_profile(&database, &profile_id).await?;
-    let bytes = serde_json::to_vec_pretty(&records).map_err(|e| e.to_string())?;
-    tokio::fs::write(path, &bytes)
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(records.len() as u64)
+    let _permit = jobs.start(&job_id, "json-export").await?;
+    let result = async {
+        let records = database::export_profile(&database, &profile_id).await?;
+        let count = records.len() as u64;
+        let bytes = tokio::task::spawn_blocking(move || serde_json::to_vec_pretty(&records))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| e.to_string())?;
+        tokio::fs::write(path, &bytes)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(count)
+    }
+    .await;
+    jobs.finish(&job_id, &result.as_ref().map(|_| ()).map_err(Clone::clone));
+    result
 }
 
 #[tauri::command]
 async fn export_profile_csv(
     database: tauri::State<'_, sqlx::SqlitePool>,
+    jobs: tauri::State<'_, jobs::JobManager>,
     profile_id: String,
     path: String,
+    job_id: String,
 ) -> Result<u64, String> {
-    let records = database::export_profile(&database, &profile_id).await?;
+    let _permit = jobs.start(&job_id, "csv-export").await?;
+    let result = async {
+        let records = database::export_profile(&database, &profile_id).await?;
+        let count = records.len() as u64;
+        let csv = tokio::task::spawn_blocking(move || format_profile_csv(&records))
+            .await
+            .map_err(|e| e.to_string())?;
+        tokio::fs::write(path, csv.as_bytes())
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok(count)
+    }
+    .await;
+    jobs.finish(&job_id, &result.as_ref().map(|_| ()).map_err(Clone::clone));
+    result
+}
+
+fn format_profile_csv(records: &[database::ExportedStream]) -> String {
     let mut csv = String::from(
         "ended_at,ms_played,title,artist,album,platform,skipped,shuffle,offline,status,source\r\n",
     );
-    for record in &records {
+    for record in records {
         let fields = [
             record.ended_at.clone(),
             record.ms_played.to_string(),
@@ -931,10 +962,7 @@ async fn export_profile_csv(
         );
         csv.push_str("\r\n");
     }
-    tokio::fs::write(path, csv.as_bytes())
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(records.len() as u64)
+    csv
 }
 
 fn csv_field(value: &str) -> String {
@@ -1139,6 +1167,11 @@ pub fn run() {
                 }
             }
         })
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if matches!(event, tauri::RunEvent::Exit) {
+                app.state::<jobs::JobManager>().shutdown();
+            }
+        });
 }

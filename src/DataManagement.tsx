@@ -52,7 +52,7 @@ export default function DataManagement({ profileId, onProfileChange }: { profile
     if (!path) return;
     setBusy(true);
     try {
-      const count = await invoke<number>("export_profile_history", { profileId, path });
+      const count = await invoke<number>("export_profile_history", { profileId, path, jobId: crypto.randomUUID() });
       setMessage(`Exported ${count.toLocaleString()} records to the selected local file.`);
     } catch (error) { setMessage(String(error)); }
     finally { setBusy(false); }
@@ -63,7 +63,7 @@ export default function DataManagement({ profileId, onProfileChange }: { profile
     if (!path) return;
     setBusy(true);
     try {
-      const count = await invoke<number>("export_profile_csv", { profileId, path });
+      const count = await invoke<number>("export_profile_csv", { profileId, path, jobId: crypto.randomUUID() });
       setMessage(`Exported ${count.toLocaleString()} records to CSV.`);
     } catch (error) { setMessage(String(error)); }
     finally { setBusy(false); }
