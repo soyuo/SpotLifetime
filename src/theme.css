@@ -1,0 +1,35 @@
+:root {
+  --app-bg: #121212;
+  --app-surface: #181818;
+  --app-raised: #242424;
+  --app-border: #333;
+  --app-border-strong: #444;
+  --app-text: #fff;
+  --app-muted: #a7a7a7;
+  --app-accent: #1ed760;
+  --app-accent-foreground: #092410;
+  --app-overlay: rgb(0 0 0 / 60%);
+  --app-hero: #14301f;
+  --app-hero-muted: #b7d9c2;
+  color-scheme: dark;
+  background: var(--app-bg);
+  color: var(--app-text);
+}
+
+:root[data-theme="light"] {
+  --app-bg: #f5f6f7;
+  --app-surface: #fff;
+  --app-raised: #eceef0;
+  --app-border: #d5d8dc;
+  --app-border-strong: #b8bec5;
+  --app-text: #191b1e;
+  --app-muted: #555c64;
+  --app-overlay: rgb(20 24 28 / 48%);
+  --app-hero: #e4f4e9;
+  --app-hero-muted: #385b45;
+  color-scheme: light;
+}
+
+html, body, #root { min-height: 100%; background: var(--app-bg); color: var(--app-text); }
+:root[data-theme="light"] .onboarding { background: var(--app-bg); color: var(--app-text); }
+:root[data-theme="light"] .theme-light { background: var(--app-bg); color: var(--app-text); }

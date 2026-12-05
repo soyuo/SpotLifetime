@@ -26,3 +26,7 @@ Enable automatic backups in **Profiles & privacy** to save a verified full backu
 ## Reconciliation review
 
 The Data Integrity screen groups suspected duplicate fingerprints within the selected profile and shows their occurrence counts, first and last timestamps, source types, and imported-file provenance. A fingerprint match is a review signal; the app does not merge or delete repeated plays. Possible matches can be previewed with profile totals and the exact official and estimated record IDs. Confirming moves the estimated record to reconciled status and records the selected outcome in one transaction. Official imported records and provenance remain unchanged. Stale or cross-profile candidates are rejected.
+
+## Appearance
+
+Choose dark, light, or system appearance in onboarding or Settings. The selection is saved locally and applied across the application; system follows the operating system appearance preference while selected.
