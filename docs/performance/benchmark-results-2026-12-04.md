@@ -48,3 +48,19 @@ The backend cache-miss statistics and analytics queries still exceed 500 ms. The
 The 1M database open/migration samples were 24, 5, and 4 ms (median 5 ms). A consistent snapshot of a v5 database with 1M streams measured the new covering-index build at 958 ms after database setup (4 ms). Tauri starts that index build asynchronously after managing the pool; the first library query waits for it only if it arrives before the build finishes. These are database measurements, not full application startup measurements.
 
 Search met its target in all 15 samples. Page medians met the 300 ms target, but individual samples reached 506 ms and 508 ms, so tail behavior remains above target. The expensive uncached statistics and advanced analytics paths also remain open performance work.
+
+## Aggregate correctness follow-up
+
+A targeted regression test added after the first report found that `listening_statistics` joined stream rows directly to artist credits. A single 40,000 ms play with two credited artists was therefore reported as 80,000 ms, two records, and two valid streams. The query now aggregates stream totals before counting artist credits; the regression test verifies 40,000 ms, one record, one valid stream, and two unique artists.
+
+The corrected query was measured in three separate query-only test processes against the same persisted one-million-stream database. Each process took five sequential samples; the database and library index were already present, and the benchmark did not import records. These are warm-cache process measurements, not cold-disk measurements.
+
+| Operation | Process 1 (ms) | Process 2 (ms) | Process 3 (ms) | Pooled median | Pooled range |
+|---|---|---|---|---:|---:|
+| Profile statistics | 2,282; 3,177; 5,326; 2,752; 2,854 | 2,467; 2,502; 2,655; 2,490; 3,100 | 2,741; 2,504; 2,648; 2,495; 2,549 | 2,648 | 2,282–5,326 |
+| Advanced analytics | 6,648; 8,694; 10,900; 8,323; 7,954 | 7,617; 7,003; 7,014; 8,051; 7,553 | 7,195; 7,800; 7,055; 6,884; 6,917 | 7,553 | 6,648–10,900 |
+| Track search | 11; 13; 12; 13; 12 | 12; 11; 12; 12; 10 | 12; 13; 10; 10; 11 | 12 | 10–13 |
+| Track page at offset 10,000 | 190; 266; 224; 223; 205 | 186; 179; 176; 187; 182 | 183; 232; 181; 174; 184 | 186 | 174–266 |
+| Track page at offset 49,900 | 193; 333; 241; 246; 215 | 204; 195; 181; 213; 199 | 201; 235; 195; 192; 200 | 201 | 181–333 |
+
+Database open/migration was 3 ms in each process; the already-created library index took 0 ms. The corrected stream totals still miss the 500 ms dashboard budget on a cache miss, while search and the median page query remain within their targets. The first-open index build and cold analytics query remain tracked as follow-up work in issue #45.
