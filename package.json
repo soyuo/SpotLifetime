@@ -11,7 +11,8 @@
     "tauri": "tauri",
     "check": "tsc --noEmit",
     "test": "vitest run",
-    "test:query-cache": "node --test scripts/query-cache.test.mjs"
+    "test:query-cache": "node --test scripts/query-cache.test.mjs",
+    "test:accessibility-colors": "node scripts/accessibility-color-audit.mjs"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.108.4",
@@ -33,6 +34,7 @@
     "@types/react": "^19.1.8",
     "@types/react-dom": "^19.1.6",
     "@vitejs/plugin-react": "^6.0.2",
+    "axe-core": "^4.14.1",
     "jsdom": "^31.0.1",
     "tailwindcss": "^4.3.5",
     "typescript": "~6.0.3",

@@ -40,6 +40,7 @@ jobs:
       - run: pnpm build
       - run: pnpm test
       - run: pnpm test:query-cache
+      - run: pnpm test:accessibility-colors
   rust:
     runs-on: windows-latest
     steps:

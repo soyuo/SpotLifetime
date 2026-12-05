@@ -14,7 +14,7 @@ function PrimaryButton({ children, onClick }: { children: React.ReactNode; onCli
 
 function StepProgress({ step, count }: { step: number; count: number }) {
   const { t } = useI18n();
-  return <div className="progress"><span>{t("STEP")} {step + 1} {t("OF")} {count}</span><div className="dots" aria-label={`${t("Step")} ${step + 1} ${t("OF")} ${count}`}>{Array.from({ length: count }, (_, i) => <i key={i} className={i === step ? "active" : ""} />)}</div></div>;
+  return <div className="progress"><span>{t("STEP")} {step + 1} {t("OF")} {count}</span><div className="dots" role="progressbar" aria-label={t("Onboarding progress")} aria-valuemin={1} aria-valuemax={count} aria-valuenow={step + 1}>{Array.from({ length: count }, (_, i) => <i key={i} className={i === step ? "active" : ""} />)}</div></div>;
 }
 
 function App() {

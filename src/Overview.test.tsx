@@ -25,7 +25,7 @@ describe("overview chart alternatives", () => {
     render(<QueryClientProvider client={client}><LanguageContext.Provider value={{ language: "en", changeLanguage: vi.fn() }}><Overview profileId="profile-1" preferences={defaultAppearance} /></LanguageContext.Provider></QueryClientProvider>);
     await screen.findByRole("heading", { name: "Listening Overview" });
     expect(screen.getAllByText("View chart data")).toHaveLength(2);
-    expect(screen.getByRole("gridcell", { name: "2026-01-02: 1 min" })).toBeTruthy();
+    expect(screen.getByRole("listitem", { name: "2026-01-02: 1 min" })).toBeTruthy();
     const yearDetails = screen.getAllByText("View chart data")[0].closest("details");
     yearDetails?.querySelector("summary")?.click();
     await waitFor(() => expect(yearDetails?.querySelector("tbody")?.textContent).toContain("2"));

@@ -1,10 +1,12 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import axe from "axe-core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
 
 const { invokeMock, openMock } = vi.hoisted(() => ({ invokeMock: vi.fn(), openMock: vi.fn() }));
+const auditDom = () => axe.run(document.body, { rules: { "color-contrast": { enabled: false } } });
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock, isTauri: () => true }));
 vi.mock("@tauri-apps/api/event", () => ({ listen: vi.fn(() => Promise.resolve(() => {})) }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ open: openMock }));
@@ -49,6 +51,12 @@ describe("onboarding appearance", () => {
     expect(invokeMock).toHaveBeenCalledWith("set_app_setting", { key: "theme", value: "light" });
   });
 
+  it("has no automated axe violations on the welcome screen", async () => {
+    render(<App />);
+    const results = await auditDom();
+    expect(results.violations.map(violation => ({ id: violation.id, html: violation.nodes.map(node => node.html), summary: violation.nodes.map(node => node.failureSummary) }))).toEqual([]);
+  });
+
   it("completes first-run import and reaches the library and settings", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={client}><App /></QueryClientProvider>);
@@ -66,6 +74,8 @@ describe("onboarding appearance", () => {
     expect(await screen.findByRole("heading", { name: "Listening History" })).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: /Settings/ }));
     expect(await screen.findByRole("heading", { name: "Profiles & privacy" })).toBeTruthy();
+    const settingsAudit = await auditDom();
+    expect(settingsAudit.violations.map(violation => ({ id: violation.id, html: violation.nodes.map(node => node.html), summary: violation.nodes.map(node => node.failureSummary) }))).toEqual([]);
     expect(invokeMock).toHaveBeenCalledWith("import_history_file", expect.objectContaining({ profileId: "default", path: "synthetic-history.json" }));
   });
 });
