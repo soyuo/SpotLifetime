@@ -32,6 +32,13 @@ export default function DataManagement({ profileId, onProfileChange }: { profile
   const [rename, setRename] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportFormat, setExportFormat] = useState<"json" | "csv">("json");
+  const [exportStart, setExportStart] = useState("");
+  const [exportEnd, setExportEnd] = useState("");
+  const [exportMedia, setExportMedia] = useState("ALL");
+  const [exportSummary, setExportSummary] = useState(true);
+  const [exportFields, setExportFields] = useState(["endedAt", "msPlayed", "title", "artist", "album", "platform", "skipped", "shuffle", "offline", "status", "source"]);
 
   async function toggleCloseToTray(enabled: boolean) {
     try {
@@ -61,23 +68,15 @@ export default function DataManagement({ profileId, onProfileChange }: { profile
   }
 
   async function saveExport() {
-    const path = await save({ defaultPath: "spotlifetime-history.json", filters: [{ name: "JSON", extensions: ["json"] }] });
+    const path = await save({ defaultPath: `spotlifetime-history.${exportFormat}`, filters: [{ name: exportFormat.toUpperCase(), extensions: [exportFormat] }] });
     if (!path) return;
     setBusy(true);
     try {
-      const count = await invoke<number>("export_profile_history", { profileId, path, jobId: crypto.randomUUID() });
-      setMessage(`Exported ${count.toLocaleString()} records to the selected local file.`);
-    } catch (error) { setMessage(String(error)); }
-    finally { setBusy(false); }
-  }
-
-  async function saveCsvExport() {
-    const path = await save({ defaultPath: "spotlifetime-history.csv", filters: [{ name: "CSV", extensions: ["csv"] }] });
-    if (!path) return;
-    setBusy(true);
-    try {
-      const count = await invoke<number>("export_profile_csv", { profileId, path, jobId: crypto.randomUUID() });
-      setMessage(`Exported ${count.toLocaleString()} records to CSV.`);
+      const startInclusive = exportStart ? `${exportStart}T00:00:00Z` : null;
+      const endExclusive = exportEnd ? new Date(Date.parse(`${exportEnd}T00:00:00Z`) + 86400000).toISOString() : null;
+      const count = await invoke<number>("export_profile_configured", { profileId, path, format: exportFormat, options: { startInclusive, endExclusive, mediaType: exportMedia, fields: exportFields, includeSummary: exportSummary }, jobId: crypto.randomUUID() });
+      setMessage(`Exported ${count.toLocaleString()} records to ${exportFormat.toUpperCase()}.`);
+      setExportOpen(false);
     } catch (error) { setMessage(String(error)); }
     finally { setBusy(false); }
   }
@@ -218,10 +217,11 @@ export default function DataManagement({ profileId, onProfileChange }: { profile
             <span>{item.outcome === "CONFLICT" ? t("Review required") : t("Needs review")}</span>
           </div>)}
         </div>
-        <div className="management-card"><h2>{t("Local backup")}</h2><p>{t("Create or restore a full local backup, or export this profile’s play history as JSON or CSV.")}</p><button disabled={busy} onClick={() => void saveBackup()}>{t("Create full backup")}</button><button disabled={busy} onClick={() => void restoreBackup()}>{t("Restore backup")}</button><button disabled={busy} onClick={() => void verifyDatabase()}>{t("Check database integrity")}</button><button disabled={busy} onClick={() => void saveExport()}>{t("Export profile history")}</button><button disabled={busy} onClick={() => void saveCsvExport()}>{t("Export CSV")}</button></div>
+        <div className="management-card"><h2>{t("Local backup")}</h2><p>{t("Create or restore a full local backup, or export this profile’s play history as JSON or CSV.")}</p><button disabled={busy} onClick={() => void saveBackup()}>{t("Create full backup")}</button><button disabled={busy} onClick={() => void restoreBackup()}>{t("Restore backup")}</button><button disabled={busy} onClick={() => void verifyDatabase()}>{t("Check database integrity")}</button><button disabled={busy} onClick={() => setExportOpen(true)}>{t("Configure history export")}</button></div>
         <div className="management-card"><h2>{t("Imported files")}</h2><button disabled={busy} onClick={() => void retryImport()}>{t("Choose history file to retry or import")}</button>{imports.isLoading && <p role="status">{t("Loading imported files…")}</p>}{imports.isError && <p role="alert">{String(imports.error)} <button onClick={() => void imports.refetch()}>{t("Retry")}</button></p>}{imports.data?.length === 0 && <p>{t("No imported files for this profile.")}</p>}{imports.data?.map((file) => <div className="managed-import" key={`${file.id}:${file.filename}`}><div><strong>{file.filename}</strong><small>{new Date(file.importedAt).toLocaleString()} · {t(file.status)} · {file.totalCount.toLocaleString()} {t("rows")} · {file.insertedCount} {t("new")} · {file.duplicateCount} {t("duplicates")} · {file.errorCount} {t("errors")} · {file.reconciledCount} {t("reconciled")}</small>{file.errorDetails && <small role="status">{file.errorDetails}</small>}</div><button className="danger-button" disabled={busy} onClick={() => void removeImport(file)}>{t("Remove")}</button></div>)}</div>
       </>}
     </>}
+    {exportOpen && <div className="export-dialog-backdrop"><section className="export-dialog" role="dialog" aria-modal="true" aria-labelledby="export-title"><h2 id="export-title">{t("Configure history export")}</h2><label>{t("Format")}<select value={exportFormat} onChange={event => setExportFormat(event.target.value as "json" | "csv")}><option value="json">JSON</option><option value="csv">CSV</option></select></label><label>{t("Media type")}<select value={exportMedia} onChange={event => setExportMedia(event.target.value)}><option value="ALL">{t("All media")}</option><option value="MUSIC">{t("Music")}</option><option value="PODCAST">{t("Podcasts")}</option></select></label><div className="export-date-row"><label>{t("From date")}<input type="date" value={exportStart} onChange={event => setExportStart(event.target.value)} /></label><label>{t("Through date")}<input type="date" min={exportStart || undefined} value={exportEnd} onChange={event => setExportEnd(event.target.value)} /></label></div><fieldset><legend>{t("Fields to include")}</legend>{[["endedAt","End time"],["msPlayed","Duration"],["title","Title"],["artist","Artist"],["album","Album"],["platform","Platform"],["skipped","Skipped"],["shuffle","Shuffle"],["offline","Offline"],["status","Status"],["source","Source"]].map(([field,label])=><label className="export-field" key={field}><input type="checkbox" checked={exportFields.includes(field)} onChange={event=>setExportFields(current=>event.target.checked?[...current,field]:current.filter(value=>value!==field))}/>{t(label)}</label>)}</fieldset><label className="export-summary"><input type="checkbox" checked={exportSummary} onChange={event=>setExportSummary(event.target.checked)}/>{t("Include aggregate summary")}</label><p>{t("Dates use UTC; the end date is inclusive.")}</p><div className="export-dialog-actions"><button onClick={()=>setExportOpen(false)}>{t("Cancel")}</button><button disabled={busy||exportFields.length===0} onClick={()=>void saveExport()}>{busy?t("Exporting") : t("Export")}</button></div></section></div>}
     {message && <p role="status" className="management-message">{message}</p>}
   </section>;
 }
