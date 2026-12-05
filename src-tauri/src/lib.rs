@@ -105,8 +105,8 @@ mod archive_tests {
         std::fs::write(nested.join("notes.txt"), "ignored").unwrap();
         let files = history_json_files(root.path()).unwrap();
         assert_eq!(files.len(), 2);
-        assert!(files[0].ends_with("a.JSON"));
-        assert!(files[1].ends_with("b.json"));
+        assert!(files[0].ends_with("b.json"));
+        assert!(files[1].ends_with("a.JSON"));
     }
 }
 
@@ -399,6 +399,25 @@ async fn get_listening_statistics(
     minimum_valid_ms: Option<i64>,
 ) -> Result<database::ListeningStatistics, String> {
     database::listening_statistics(&database, &profile_id, minimum_valid_ms.unwrap_or(30_000)).await
+}
+
+#[tauri::command]
+async fn get_overview_data_status(
+    database: tauri::State<'_, sqlx::SqlitePool>,
+    profile_id: String,
+) -> Result<database::OverviewDataStatus, String> {
+    database::overview_data_status(&database, &profile_id).await
+}
+
+#[tauri::command]
+async fn get_overview_daily_activity(
+    database: tauri::State<'_, sqlx::SqlitePool>,
+    profile_id: String,
+    start_inclusive: String,
+    end_exclusive: String,
+) -> Result<database::OverviewDailyActivity, String> {
+    database::overview_daily_activity(&database, &profile_id, &start_inclusive, &end_exclusive)
+        .await
 }
 
 #[tauri::command]
@@ -1162,6 +1181,8 @@ pub fn run() {
             cancel_history_import,
             get_background_job,
             get_listening_statistics,
+            get_overview_data_status,
+            get_overview_daily_activity,
             get_top_tracks,
             get_advanced_analytics,
             get_replay_summary,

@@ -192,7 +192,7 @@ pub fn restore(database_path: &Path, bytes: &[u8]) -> Result<String, String> {
             )
         })
         .map_err(|e| e.to_string())?;
-    if !(2..=7).contains(&version) {
+    if !(2..=8).contains(&version) {
         return Err("Backup database schema is not supported by this app".into());
     }
     let _: crate::database::AppSettings =
@@ -231,6 +231,20 @@ pub fn restore(database_path: &Path, bytes: &[u8]) -> Result<String, String> {
             |row| row.get(0),
         )
         .map_err(|e| e.to_string())?;
+    let has_analytics_days: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM restored.sqlite_master WHERE type='table' AND name='analytics_day_totals')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
+    let main_has_analytics_days: bool = connection
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM main.sqlite_master WHERE type='table' AND name='analytics_day_totals')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
     if has_live_sessions && version < 5 {
         connection
             .execute_batch(
@@ -260,6 +274,7 @@ pub fn restore(database_path: &Path, bytes: &[u8]) -> Result<String, String> {
         "analytics_month_media",
         "analytics_month_patterns",
         "profile_media_stats",
+        "analytics_day_totals",
     ];
     for table in tables.iter().rev() {
         transaction
@@ -276,6 +291,8 @@ pub fn restore(database_path: &Path, bytes: &[u8]) -> Result<String, String> {
                     | "analytics_month_patterns"
                     | "profile_media_stats"
             ) && !has_analytics_rollups)
+            || (table == "analytics_day_totals" && !has_analytics_days)
+            || (table == "analytics_rollup_state" && !has_analytics_days)
         {
             continue;
         }
@@ -299,6 +316,20 @@ pub fn restore(database_path: &Path, bytes: &[u8]) -> Result<String, String> {
     transaction
         .execute(
             "INSERT OR IGNORE INTO schema_migrations(version) VALUES (7)",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+    if !main_has_analytics_days {
+        transaction
+            .execute(
+                "CREATE TABLE analytics_day_totals (profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, day TEXT NOT NULL, plays INTEGER NOT NULL, listening_ms INTEGER NOT NULL, PRIMARY KEY(profile_id,day))",
+                [],
+            )
+            .map_err(|e| e.to_string())?;
+    }
+    transaction
+        .execute(
+            "INSERT OR IGNORE INTO schema_migrations(version) VALUES (8)",
             [],
         )
         .map_err(|e| e.to_string())?;
@@ -397,9 +428,75 @@ mod tests {
                 .total_ms,
             60_000
         );
+        let activity = crate::database::overview_daily_activity(
+            &pool,
+            "backup-test",
+            "2024-02-01T00:00:00Z",
+            "2024-02-02T00:00:00Z",
+        )
+        .await
+        .unwrap();
+        assert_eq!(activity.listening_days, 1);
+        assert_eq!(activity.days[0].listening_ms, 60_000);
         let mut tampered = archive.clone();
         tampered.truncate(tampered.len() / 2);
         assert!(validate(&tampered).is_err());
+    }
+
+    #[tokio::test]
+    async fn version_seven_backup_rebuilds_new_daily_rollup_on_demand() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("spotlifetime.sqlite");
+        let pool = crate::database::connect(&path).await.unwrap();
+        sqlx::query("INSERT INTO profiles(id,name) VALUES('legacy','Legacy')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let media_id: i64 = sqlx::query_scalar("INSERT INTO media_items(identity_key,media_type,title) VALUES('legacy-track','MUSIC','Legacy track') RETURNING id")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO streams(profile_id,media_id,ended_at,ms_played,source,status,fingerprint) VALUES('legacy',?,'2024-02-01T01:00:00Z',60000,'SPOTIFY_EXTENDED_EXPORT','CONFIRMED','legacy-stream')")
+            .bind(media_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        crate::database::ensure_analytics_rollups(&pool, "legacy")
+            .await
+            .unwrap();
+        let settings =
+            serde_json::to_string(&crate::database::read_app_settings(&pool).await.unwrap())
+                .unwrap();
+        pool.close().await;
+
+        let legacy = Connection::open(&path).unwrap();
+        legacy
+            .execute_batch(
+                "DROP TABLE analytics_day_totals; DELETE FROM schema_migrations WHERE version=8;",
+            )
+            .unwrap();
+        drop(legacy);
+        let archive = create(&path, &settings).unwrap();
+        let target_path = directory.path().join("restored.sqlite");
+        let target_pool = crate::database::connect(&target_path).await.unwrap();
+        target_pool.close().await;
+        let restored_settings = restore(&target_path, &archive).unwrap();
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&restored_settings).unwrap(),
+            serde_json::from_str::<serde_json::Value>(&settings).unwrap()
+        );
+
+        let restored_pool = crate::database::connect(&target_path).await.unwrap();
+        let activity = crate::database::overview_daily_activity(
+            &restored_pool,
+            "legacy",
+            "2024-02-01T00:00:00Z",
+            "2024-02-02T00:00:00Z",
+        )
+        .await
+        .unwrap();
+        assert_eq!(activity.listening_days, 1);
+        assert_eq!(activity.days[0].listening_ms, 60_000);
     }
 
     #[test]
