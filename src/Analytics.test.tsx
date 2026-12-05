@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import axe from "axe-core";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LanguageContext } from "./i18n";
 import Analytics from "./Analytics";
@@ -25,7 +26,11 @@ describe("analytics accessibility", () => {
     render(<QueryClientProvider client={client}><LanguageContext.Provider value={{ language: "en", changeLanguage: vi.fn() }}><Analytics profileId="profile-a" /></LanguageContext.Provider></QueryClientProvider>);
     await screen.findByText("Listening Analytics");
     await waitFor(() => expect(screen.queryByText("Loading analytics…")).toBeNull());
-    const results = await axe.run(document.body, { rules: { "color-contrast": { enabled: false } } });
-    expect(results.violations.map(violation => ({ id: violation.id, nodes: violation.nodes.map(node => node.html) }))).toEqual([]);
+    const tabs = screen.getAllByRole("tab");
+    for (const tab of tabs) {
+      await userEvent.click(tab);
+      const results = await axe.run(document.body, { rules: { "color-contrast": { enabled: false } } });
+      expect(results.violations.map(violation => ({ id: violation.id, nodes: violation.nodes.map(node => node.html) })), `Axe violations in ${tab.textContent}`).toEqual([]);
+    }
   });
 });
