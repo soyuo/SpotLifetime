@@ -1,6 +1,8 @@
 # Windows installation and release
 
-Install the unsigned NSIS `.exe` or MSI from a SpotLifetime GitHub Release. Windows may display an unknown-publisher prompt because the project has no signing certificate. Obtain installers only from the official repository. The installer targets Windows 10 and 11 x64.
+Install the NSIS `.exe` or MSI from a SpotLifetime GitHub Release. The in-app updater accepts packages only when they pass verification against the pinned Tauri updater key. This is separate from Authenticode signing, so Windows may still display an unknown-publisher prompt. Obtain installers only from the official repository. The installer targets Windows 10 and 11 x64.
+
+See [signed update operations](signed-updates.md) for updater key custody and release behavior.
 
 The app uses the native Windows title bar and standard system controls. The window is centered, resizable, and has a 1024 x 640 minimum size. Native buttons, inputs, labels, and dialogs support keyboard navigation.
 
