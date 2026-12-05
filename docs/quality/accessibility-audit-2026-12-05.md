@@ -23,3 +23,8 @@ The custom catalog-detail, reconciliation-preview, and history-export dialogs no
 The automated hook tests verify keyboard behavior and dialog naming semantics, but this follow-up did not complete a screen-reader compatibility review or a full WCAG AA assessment. Those remain separate verification work.
 
 The Figma references reviewed were Track Detail (`15:956`) and Data Integrity (`29:4906`). Track Detail is designed as a full-page view, while the current application uses an existing modal overlay; this keyboard-focused change preserves that presentation and does not claim to resolve the separate layout difference.
+## Listening chart alternatives — 2026-12-06
+
+The overview yearly activity chart keeps its compact visual form and now provides an expandable semantic table with year, listening time, and play counts. The daily heatmap exposes date/minute labels for each grid cell and an expandable table with every day, listening time, and play count; this gives the color scale a non-color alternative.
+
+The detailed analytics bars already expose labeled values as list items, and its weekday/hour heatmap exposes labeled grid cells. This change does not constitute a full screen-reader compatibility review or WCAG AA assessment.
