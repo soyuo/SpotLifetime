@@ -6,7 +6,7 @@ The Settings integrity panel reports profile-scoped CONFIRMED, ESTIMATED, RECONC
 
 ## Reconciliation review
 
-The review lists up to 100 unresolved POSSIBLE_MATCH, CONFLICT, and UNMATCHED outcomes, prioritizing conflicts. MATCHED outcomes are omitted because the official imported record has already replaced the estimated count in confirmed analytics. This screen does not offer destructive manual reconciliation: source records and match evidence must remain intact until an explicit correction workflow can preview its effects and update rollups transactionally.
+The review lists up to 100 profile-scoped MATCHED, POSSIBLE_MATCH, CONFLICT, and UNMATCHED outcomes, prioritizing conflicts and unresolved candidates. This screen does not offer destructive manual reconciliation: source records and match evidence must remain intact until an explicit correction workflow can preview its effects and update rollups transactionally.
 
 ## Import recovery
 
