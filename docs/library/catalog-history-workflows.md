@@ -7,3 +7,7 @@ History is paged in deterministic timestamp and stream-ID order. Search, platfor
 Track details show only metrics already stored in the local profile. The history action opens matching records by title, and source/status/playback flags remain visible in the record details. Export remains available from Settings as profile CSV or JSON; these actions export the selected profile rather than silently omitting records outside the current page.
 
 History detail rows expose source provenance, playback flags, confirmation status, and the latest reconciliation outcome when a stream participates in Spotify history reconciliation. A missing outcome means no reconciliation record exists for that stream.
+
+Catalog detail panels group stored values into Overview (play count and time), Activity (first/last play and listening days), Playback (average duration and skip rate), and History (open matching rows or inspect a selected stream). Missing metrics remain unknown rather than inferred.
+
+CSV and JSON exports are profile-wide snapshots, even when launched from a library context action; history search filters do not narrow the exported file. List pages stay bounded to 100 records, so paging avoids mounting a million-row DOM.
