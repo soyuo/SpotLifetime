@@ -15,3 +15,11 @@ Reviewed the onboarding flow through Appearance, Data Setup, and Spotify Connect
 ## Limits
 
 The browser run cannot invoke native Tauri dialogs or start an actual local import, so the import progress/result states and native dialogs were not exercised end to end. This was a focused control-name and visual-focus audit, not a full screen-reader or WCAG conformance assessment.
+
+## Keyboard dialog follow-up — 2026-12-06
+
+The custom catalog-detail, reconciliation-preview, and history-export dialogs now share tested initial focus, Tab and Shift+Tab containment, Escape dismissal, and focus restoration. The reusable behavior also supports dialogs that must remain open on Escape. Native operating-system dialogs retain their platform behavior.
+
+The automated hook tests verify keyboard behavior and dialog naming semantics, but this follow-up did not complete a screen-reader compatibility review or a full WCAG AA assessment. Those remain separate verification work.
+
+The Figma references reviewed were Track Detail (`15:956`) and Data Integrity (`29:4906`). Track Detail is designed as a full-page view, while the current application uses an existing modal overlay; this keyboard-focused change preserves that presentation and does not claim to resolve the separate layout difference.

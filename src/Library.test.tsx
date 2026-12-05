@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { LanguageContext, type AppLanguage } from "./i18n";
 import Library from "./Library";
 
 const { invokeMock, isTauriMock } = vi.hoisted(() => ({
@@ -12,11 +13,13 @@ const { invokeMock, isTauriMock } = vi.hoisted(() => ({
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock, isTauri: isTauriMock }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }));
 
-function renderLibrary() {
+function renderLibrary(language: AppLanguage = "en") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
-      <Library theme="dark" onThemeChange={vi.fn()} />
+      <LanguageContext.Provider value={{ language, changeLanguage: vi.fn() }}>
+        <Library theme="dark" onThemeChange={vi.fn()} />
+      </LanguageContext.Provider>
     </QueryClientProvider>,
   );
 }
@@ -64,6 +67,27 @@ describe("library workflows", () => {
       const catalogCalls = invokeMock.mock.calls.filter(([command]) => command === "get_catalog_page");
       expect(catalogCalls[catalogCalls.length - 1]?.[1]).toMatchObject({ kind: "tracks", orderBy: "plays", profileId: "default" });
     });
+  });
+
+  it.each([
+    ["en", "Close"],
+    ["ko", "닫기"],
+  ] as const)("traps catalog detail focus and restores it on Escape in %s", async (language, closeLabel) => {
+    const user = userEvent.setup();
+    invokeMock.mockResolvedValue([{ mediaId: 1, title: "Fixture Track", artist: "Fixture Artist", album: "Fixture Album", plays: 1, listeningMs: 60_000 }]);
+    const view = renderLibrary(language);
+
+    await user.click(screen.getByRole("button", { name: language === "ko" ? "트랙" : /^Tracks$/ }));
+    const opener = await screen.findByRole("button", { name: "Fixture Track" });
+    await user.click(opener);
+
+    expect(screen.getByRole("dialog", { name: "Fixture Track" })).toBeTruthy();
+    const close = screen.getByRole("button", { name: closeLabel });
+    expect(document.activeElement).toBe(close);
+    fireEvent.keyDown(close, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    view.unmount();
   });
 
   it("shows a local query failure instead of a blank page", async () => {
