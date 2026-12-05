@@ -138,7 +138,7 @@ pub async fn reconciliation_review(
     pool: &SqlitePool,
     profile_id: &str,
 ) -> Result<Vec<ReconciliationReviewItem>, String> {
-    sqlx::query_as("SELECT r.outcome,r.official_stream_id,r.estimated_stream_id,om.title AS official_title,em.title AS estimated_title,os.ended_at AS official_ended_at,es.ended_at AS estimated_ended_at FROM stream_reconciliations r JOIN streams os ON os.id=r.official_stream_id JOIN media_items om ON om.id=os.media_id LEFT JOIN streams es ON es.id=r.estimated_stream_id LEFT JOIN media_items em ON em.id=es.media_id WHERE r.profile_id=? AND r.outcome IN ('POSSIBLE_MATCH','CONFLICT','UNMATCHED') ORDER BY CASE r.outcome WHEN 'CONFLICT' THEN 0 WHEN 'POSSIBLE_MATCH' THEN 1 ELSE 2 END,r.created_at DESC,r.id DESC LIMIT 100")
+    sqlx::query_as("SELECT r.outcome,r.official_stream_id,r.estimated_stream_id,om.title AS official_title,em.title AS estimated_title,os.ended_at AS official_ended_at,es.ended_at AS estimated_ended_at FROM stream_reconciliations r JOIN streams os ON os.id=r.official_stream_id JOIN media_items om ON om.id=os.media_id LEFT JOIN streams es ON es.id=r.estimated_stream_id LEFT JOIN media_items em ON em.id=es.media_id WHERE r.profile_id=? AND r.outcome IN ('MATCHED','POSSIBLE_MATCH','CONFLICT','UNMATCHED') ORDER BY CASE r.outcome WHEN 'CONFLICT' THEN 0 WHEN 'POSSIBLE_MATCH' THEN 1 WHEN 'UNMATCHED' THEN 2 ELSE 3 END,r.created_at DESC,r.id DESC LIMIT 100")
         .bind(profile_id).fetch_all(pool).await.map_err(|error| error.to_string())
 }
 
@@ -2578,11 +2578,14 @@ mod tests {
             .bind(media).fetch_one(&pool).await.unwrap();
         let other: i64 = sqlx::query_scalar("INSERT INTO streams(profile_id,media_id,ended_at,ms_played,source,status,fingerprint) VALUES('other',?,'2025-01-01T00:00:00Z',60000,'SPOTIFY_EXTENDED_EXPORT','CONFIRMED','other') RETURNING id")
             .bind(media).fetch_one(&pool).await.unwrap();
-        sqlx::query("INSERT INTO stream_reconciliations(profile_id,official_stream_id,outcome) VALUES('p',?,'UNMATCHED'),('other',?,'CONFLICT')")
-            .bind(official).bind(other).execute(&pool).await.unwrap();
+        let matched: i64 = sqlx::query_scalar("INSERT INTO streams(profile_id,media_id,ended_at,ms_played,source,status,fingerprint) VALUES('p',?,'2025-01-02T00:00:00Z',60000,'SPOTIFY_EXTENDED_EXPORT','CONFIRMED','matched') RETURNING id")
+            .bind(media).fetch_one(&pool).await.unwrap();
+        sqlx::query("INSERT INTO stream_reconciliations(profile_id,official_stream_id,outcome) VALUES('p',?,'UNMATCHED'),('p',?,'MATCHED'),('other',?,'CONFLICT')")
+            .bind(official).bind(matched).bind(other).execute(&pool).await.unwrap();
         let rows = reconciliation_review(&pool, "p").await.unwrap();
-        assert_eq!(rows.len(), 1);
+        assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].outcome, "UNMATCHED");
+        assert_eq!(rows[1].outcome, "MATCHED");
         assert_eq!(rows[0].official_title, "Review track");
     }
 
