@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LanguageContext, type AppLanguage } from "./i18n";
 import Library from "./Library";
+import { defaultAppearance } from "./appearance";
 
 const { invokeMock, isTauriMock } = vi.hoisted(() => ({
   invokeMock: vi.fn(),
@@ -19,7 +20,7 @@ function renderLibrary(language: AppLanguage = "en") {
   return render(
     <QueryClientProvider client={client}>
       <LanguageContext.Provider value={{ language, changeLanguage: vi.fn() }}>
-        <Library theme="dark" onThemeChange={vi.fn()} />
+        <Library theme="dark" appearanceOptions={defaultAppearance} onAppearanceChange={vi.fn()} onThemeChange={vi.fn()} />
       </LanguageContext.Provider>
     </QueryClientProvider>,
   );

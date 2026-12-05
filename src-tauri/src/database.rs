@@ -10,11 +10,12 @@ pub struct AppSettings {
     pub spotify_client_id: String,
     pub spotify_live_tracking: bool,
     pub close_to_tray: bool,
+    pub appearance_options: String,
 }
 
 pub async fn read_app_settings(pool: &SqlitePool) -> Result<AppSettings, String> {
     let settings = sqlx::query_as::<_, (String, String)>(
-        "SELECT key, value FROM app_settings WHERE key IN ('theme','time-format','listening-unit','language','spotify-client-id','spotify-live-tracking','close-to-tray')",
+        "SELECT key, value FROM app_settings WHERE key IN ('theme','time-format','listening-unit','language','spotify-client-id','spotify-live-tracking','close-to-tray','appearance-options')",
     )
     .fetch_all(pool)
     .await
@@ -48,6 +49,7 @@ pub async fn read_app_settings(pool: &SqlitePool) -> Result<AppSettings, String>
         close_to_tray: settings
             .get("close-to-tray")
             .is_some_and(|value| value == "true"),
+        appearance_options: settings.get("appearance-options").cloned().unwrap_or_else(|| r#"{"accent":"green","scale":100,"reducedMotion":false,"density":"comfortable","albumCovers":true,"dashboard":["activity","rankings","heatmap","highlights","recent"]}"#.into()),
     })
 }
 
@@ -61,6 +63,7 @@ pub async fn write_app_setting(pool: &SqlitePool, key: &str, value: &str) -> Res
             | "spotify-client-id"
             | "spotify-live-tracking"
             | "close-to-tray"
+            | "appearance-options"
             | "last-integrity-check"
     ) {
         return Err("Unsupported application setting".into());
@@ -2656,6 +2659,10 @@ mod tests {
         write_app_setting(&pool, "close-to-tray", "true")
             .await
             .unwrap();
+        let appearance = r#"{"accent":"purple","scale":115,"reducedMotion":true,"density":"compact","albumCovers":false,"dashboard":["recent","activity"]}"#;
+        write_app_setting(&pool, "appearance-options", appearance)
+            .await
+            .unwrap();
         write_app_setting(&pool, "last-integrity-check", "2026-12-05 12:00:00")
             .await
             .unwrap();
@@ -2663,6 +2670,7 @@ mod tests {
         assert_eq!(settings.theme, "light");
         assert_eq!(settings.language, "ko");
         assert!(settings.close_to_tray);
+        assert_eq!(settings.appearance_options, appearance);
         assert!(
             write_app_setting(&pool, "spotify-token", "secret")
                 .await

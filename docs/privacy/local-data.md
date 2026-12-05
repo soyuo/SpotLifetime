@@ -30,3 +30,5 @@ The Data Integrity screen groups suspected duplicate fingerprints within the sel
 ## Appearance
 
 Choose dark, light, or system appearance in onboarding or Settings. The selection is saved locally and applied across the application; system follows the operating system appearance preference while selected.
+
+Appearance settings also save accent color, interface scale (80–125%), reduced motion, table density, album-cover placeholders, and the visibility and order of overview cards. Preferences are stored in the local application settings database and restored at startup. Reduced motion also honors the operating-system preference. Reset Appearance restores visual defaults without changing language, profiles, or listening data.

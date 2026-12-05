@@ -17,7 +17,7 @@
 .global-search-section-heading button:hover{color:var(--app-text)}
 .global-search-result,.global-search-recent{width:100%;min-height:48px;display:flex;align-items:center;gap:12px;padding:8px 16px;border:0;background:transparent;color:var(--app-text);text-align:left;cursor:pointer}
 .global-search-result:hover,.global-search-result.selected,.global-search-recent:hover{background:var(--app-raised)}
-.global-search-result:focus-visible,.global-search-recent:focus-visible,.global-search-section-heading button:focus-visible{outline:2px solid #1ed760;outline-offset:-2px}
+.global-search-result:focus-visible,.global-search-recent:focus-visible,.global-search-section-heading button:focus-visible{outline:2px solid var(--app-accent);outline-offset:-2px}
 .global-search-icon{width:32px;height:32px;flex:none;display:grid;place-items:center;border-radius:6px;background:var(--app-raised);color:var(--app-muted);font-size:16px}
 .global-search-result strong,.global-search-recent span:last-child{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px;font-weight:600}
 .global-search-detail{max-width:44%;overflow:hidden;color:var(--app-muted);font-size:12px;text-overflow:ellipsis;white-space:nowrap}
