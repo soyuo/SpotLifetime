@@ -20,7 +20,10 @@ type IntegritySummary = {
 type ReconciliationItem = {
   outcome: string; officialStreamId: number; estimatedStreamId: number | null;
   officialTitle: string; estimatedTitle: string | null; officialEndedAt: string; estimatedEndedAt: string | null;
+  officialDurationMs: number; estimatedDurationMs: number | null; officialSource: string; estimatedSource: string | null;
 };
+type ReconciliationPreview = { profileId: string; officialStreamId: number; estimatedStreamId: number; outcome: string; confirmedBefore: number; estimatedBefore: number; reconciledBefore: number; confirmedAfter: number; estimatedAfter: number; reconciledAfter: number };
+type DuplicateCluster = { profileId: string; fingerprint: string; occurrenceCount: number; firstSeen: string; lastSeen: string; sources: string; provenance: string };
 
 export default function DataManagement({ profileId, onProfileChange }: { profileId: string; onProfileChange: (id: string) => void }) {
   const { language, changeLanguage, t } = useI18n();
@@ -29,6 +32,8 @@ export default function DataManagement({ profileId, onProfileChange }: { profile
   const imports = useQuery({ queryKey: ["profile-imports", profileId], queryFn: () => invoke<ImportFile[]>("list_profile_imports", { profileId }), enabled: isTauri() });
   const integrity = useQuery({ queryKey: ["profile-integrity", profileId], queryFn: () => invoke<IntegritySummary>("get_profile_integrity_summary", { profileId }), enabled: isTauri() });
   const reconciliation = useQuery({ queryKey: ["reconciliation-review", profileId], queryFn: () => invoke<ReconciliationItem[]>("get_reconciliation_review", { profileId }), enabled: isTauri() });
+  const duplicateClusters = useQuery({ queryKey: ["duplicate-clusters", profileId], queryFn: () => invoke<DuplicateCluster[]>("get_suspected_duplicate_clusters", { profileId }), enabled: isTauri() });
+  const [reconciliationPreview, setReconciliationPreview] = useState<ReconciliationPreview | null>(null);
   const desktop = useQuery({ queryKey: ["desktop-settings"], queryFn: () => invoke<DesktopSettings>("get_desktop_settings"), enabled: isTauri() });
   const automaticBackup = useQuery({ queryKey: ["automatic-backup-status"], queryFn: () => invoke<AutomaticBackupStatus>("get_automatic_backup_status"), enabled: isTauri(), refetchInterval: isTauri() ? 30000 : false });
   const automaticBackupJob = useQuery({ queryKey: ["background-job", automaticBackup.data?.activeJobId], queryFn: () => invoke<BackgroundJob | null>("get_background_job", { jobId: automaticBackup.data?.activeJobId }), enabled: isTauri() && !!automaticBackup.data?.activeJobId, refetchInterval: 1000 });
@@ -80,6 +85,25 @@ export default function DataManagement({ profileId, onProfileChange }: { profile
     try {
       await invoke("cancel_background_job", { jobId });
       await automaticBackupJob.refetch();
+    } catch (error) { setMessage(String(error)); }
+  }
+
+  async function previewReconciliation(item: ReconciliationItem) {
+    if (!item.estimatedStreamId) return;
+    try {
+      const preview = await invoke<ReconciliationPreview>("preview_reconciliation", { profileId, officialStreamId: item.officialStreamId, estimatedStreamId: item.estimatedStreamId });
+      setReconciliationPreview(preview);
+    } catch (error) { setMessage(String(error)); }
+  }
+
+  async function confirmReconciliation() {
+    if (!reconciliationPreview) return;
+    try {
+      await invoke("confirm_reconciliation", { preview: reconciliationPreview });
+      setReconciliationPreview(null);
+      await Promise.all([reconciliation.refetch(), integrity.refetch()]);
+      await invalidateLocalData(client);
+      setMessage(t("Reconciliation confirmed."));
     } catch (error) { setMessage(String(error)); }
   }
 
@@ -256,9 +280,21 @@ export default function DataManagement({ profileId, onProfileChange }: { profile
           {reconciliation.isError && <p role="alert">{String(reconciliation.error)} <button onClick={() => void reconciliation.refetch()}>{t("Retry")}</button></p>}
           {reconciliation.data?.length === 0 && <p>{t("No unresolved reconciliation outcomes.")}</p>}
           {reconciliation.data?.map((item) => <div className="managed-import" key={item.officialStreamId}>
-            <div><strong>{t(item.outcome)} · {item.officialTitle}</strong><small>{new Date(item.officialEndedAt).toLocaleString()} · {item.estimatedTitle ?? t("No estimated match")}{item.estimatedEndedAt ? ` · ${new Date(item.estimatedEndedAt).toLocaleString()}` : ""}</small></div>
+            <div><strong>{t(item.outcome)} · {item.officialTitle}</strong><small>{new Date(item.officialEndedAt).toLocaleString()} · {item.officialDurationMs.toLocaleString()} ms · {item.officialSource}<br />{item.estimatedTitle ?? t("No estimated match")}{item.estimatedEndedAt ? ` · ${new Date(item.estimatedEndedAt).toLocaleString()} · ${item.estimatedDurationMs?.toLocaleString()} ms · ${item.estimatedSource}` : ""}{item.estimatedDurationMs !== null && item.estimatedDurationMs !== undefined ? ` · ${t("Duration difference")}: ${Math.abs(item.officialDurationMs - item.estimatedDurationMs).toLocaleString()} ms` : ""}</small></div>
+            {item.estimatedStreamId !== null && ["POSSIBLE_MATCH", "CONFLICT"].includes(item.outcome) && <button type="button" disabled={busy} onClick={() => void previewReconciliation(item)}>{t("Preview reconciliation")}</button>}
             <span>{item.outcome === "CONFLICT" ? t("Review required") : t("Needs review")}</span>
           </div>)}
+          <h3>{t("Suspected duplicate clusters")}</h3>
+          {duplicateClusters.isError && <p role="alert">{String(duplicateClusters.error)} <button type="button" onClick={() => void duplicateClusters.refetch()}>{t("Retry")}</button></p>}
+          {duplicateClusters.data?.length === 0 && <p>{t("No suspected duplicate clusters.")}</p>}
+          {duplicateClusters.data?.map((cluster) => <div className="managed-import" key={`${cluster.profileId}:${cluster.fingerprint}`}><div><strong>{cluster.occurrenceCount.toLocaleString()} · {cluster.firstSeen} – {cluster.lastSeen}</strong><small>{t("Fingerprint")}: {cluster.fingerprint}<br />{t("Sources")}: {cluster.sources}<br />{t("Provenance")}: {cluster.provenance}</small></div></div>)}
+          {reconciliationPreview && <section role="dialog" aria-modal="true" aria-labelledby="reconciliation-preview-title" className="reconciliation-preview">
+            <h3 id="reconciliation-preview-title">{t("Confirm reconciliation")}</h3>
+            <p>{t("Review the profile totals before applying this change.")}</p>
+            <p>{t("Affected official record")}: #{reconciliationPreview.officialStreamId} · {t("Affected estimated record")}: #{reconciliationPreview.estimatedStreamId} · {t(reconciliationPreview.outcome)}</p>
+            <dl><div><dt>{t("Confirmed records")}</dt><dd>{reconciliationPreview.confirmedBefore} → {reconciliationPreview.confirmedAfter}</dd></div><div><dt>{t("Estimated records")}</dt><dd>{reconciliationPreview.estimatedBefore} → {reconciliationPreview.estimatedAfter}</dd></div><div><dt>{t("Reconciled records")}</dt><dd>{reconciliationPreview.reconciledBefore} → {reconciliationPreview.reconciledAfter}</dd></div></dl>
+            <button type="button" onClick={() => void confirmReconciliation()}>{t("Confirm reconciliation")}</button><button type="button" onClick={() => setReconciliationPreview(null)}>{t("Cancel")}</button>
+          </section>}
         </div>
         <div className="management-card automatic-backup-card"><h2>{t("Automatic backups")}</h2><p>{t("Automatically create verified local backup archives on a schedule. Disabled by default.")}</p>
           {automaticBackup.isError && <p role="alert">{String(automaticBackup.error)} <button onClick={() => void automaticBackup.refetch()}>{t("Retry")}</button></p>}

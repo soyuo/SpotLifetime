@@ -22,3 +22,7 @@ History exports can be limited to a profile, media type, and UTC half-open time 
 ## Automatic backups
 
 Enable automatic backups in **Profiles & privacy** to save a verified full backup to a chosen local folder daily or weekly. Automatic backups are disabled by default and do not run merely because the app starts. The scheduler saves the next run time and reports the last successful run and most recent error. It retains at most 10 archives named spotlifetime-auto-backup-*.zip; older matching archives are removed after a new archive is verified. Choose a local folder with enough free space. Each archive contains the same listening history and settings as a manual full backup and is not encrypted. The job is visible in background job status and can be cancelled while it is running.
+
+## Reconciliation review
+
+The Data Integrity screen groups suspected duplicate fingerprints within the selected profile and shows their occurrence counts, first and last timestamps, source types, and imported-file provenance. A fingerprint match is a review signal; the app does not merge or delete repeated plays. Possible matches can be previewed with profile totals and the exact official and estimated record IDs. Confirming moves the estimated record to reconciled status and records the selected outcome in one transaction. Official imported records and provenance remain unchanged. Stale or cross-profile candidates are rejected.
