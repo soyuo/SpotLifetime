@@ -103,6 +103,8 @@ describe("library workflows", () => {
     await user.type(screen.getByRole("combobox", { name: "Search everything" }), "Export listening history");
     await user.click(await screen.findByText("Configure history export"));
     expect(await screen.findByRole("dialog", { name: "Configure history export" })).toBeTruthy();
+    const results = await axe.run(document.body, { rules: { "color-contrast": { enabled: false } } });
+    expect(results.violations.map(violation => ({ id: violation.id, nodes: violation.nodes.map(node => node.html) }))).toEqual([]);
   });
 
   it("opens the selected settings section from global search", async () => {
