@@ -80,3 +80,19 @@ The query-only benchmark was repeated in three independent processes against the
 | Track page at offset 49,900 | 185; 206; 236; 207; 221 | 281; 221; 218; 218; 256 | 199; 238; 241; 220; 217 | 220 | 185–281 |
 
 Database open/migration took 5, 5, and 3 ms; the existing library index took 0 ms in all three processes. Compared with the earlier three-process query-only run, pooled advanced-analytics median fell from 8,539 ms to 6,363 ms; profile statistics changed from 2,012 ms to 1,921 ms. This is a warm-cache observation, not a cold-disk or desktop-startup result. The 500 ms aggregate target remains unmet, so the UI's in-memory cache continues to provide fast repeat navigation while cold aggregate work remains a follow-up.
+
+## Persistent monthly analytics rollups (2026-12-05)
+
+The remaining scans were caused by aggregating one million stream rows for each cold statistics or annual analytics query. Schema v7 now maintains profile-scoped confirmed-music summaries by month and media, plus compact month-pattern buckets. Imports and source-file deletion rebuild these summaries in the same transaction as the underlying data change. A background startup task builds them for existing profiles, leaving database open/migration independent of the one-time rollup cost. Statistics also reads estimated streams separately so those records remain visible in play counts without entering confirmed listening totals. Arbitrary analytics ranges retain the raw-query path; exact monthly rollups are used only for full-month coverage, with partial-period edges added from source rows.
+
+Three independent query-only processes each ran five samples against the same persisted one-million-stream profile. The OS/database caches and v7 rollups were warm; the first rollup build is reported separately and is not represented as query latency.
+
+| Operation | Pooled median | Pooled range |
+|---|---:|---:|
+| Profile statistics | 74 ms | 69–85 ms |
+| Annual advanced analytics | 280 ms | 258–326 ms |
+| Track search | 10 ms | not retained in this run summary |
+| Track page at offset 10,000 | 165 ms | not retained in this run summary |
+| Track page at offset 49,900 | 188 ms | not retained in this run summary |
+
+Database open/migration took 3–5 ms. The async library-index check/build took 243 ms in the first process and 0 ms in the next two. Building the analytics rollups for the first time took 11,740 ms; already-built rollups were checked in 1 ms. The full profile summary, including valid-stream counts, builds in the background and is refreshed transactionally after imports and import-file deletion. These figures meet the 500 ms query target for the measured workload after rollups exist. They do not measure cold-disk behavior, app window startup, UI responsiveness during the one-time background build, or arbitrary date ranges; those remain separate quality checks.
