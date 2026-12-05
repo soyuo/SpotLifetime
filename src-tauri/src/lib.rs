@@ -85,6 +85,77 @@ mod archive_tests {
     }
 }
 
+#[cfg(test)]
+mod folder_import_tests {
+    use super::{history_json_files, import_history_files};
+    use crate::database;
+    use sqlx::sqlite::SqlitePoolOptions;
+    use std::cell::Cell;
+
+    async fn pool() -> sqlx::SqlitePool {
+        let pool = SqlitePoolOptions::new()
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        database::migrate(&pool).await.unwrap();
+        database::create_profile(&pool, "p", "Profile")
+            .await
+            .unwrap();
+        pool
+    }
+
+    #[tokio::test]
+    async fn folder_import_continues_after_invalid_file_and_skips_duplicate_content() {
+        let root = tempfile::tempdir().unwrap();
+        let valid = include_str!("../../fixtures/spotify-history/extended-audio.json");
+        std::fs::write(root.path().join("a-invalid.json"), "not json").unwrap();
+        std::fs::write(root.path().join("b.json"), valid).unwrap();
+        std::fs::write(root.path().join("c.json"), valid).unwrap();
+        let pool = pool().await;
+        let summary = import_history_files(
+            &pool,
+            "p",
+            history_json_files(root.path()).unwrap(),
+            || false,
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(summary.files, 3);
+        assert_eq!(summary.errors, 1);
+        assert_eq!(summary.skipped, 1);
+        assert_eq!(summary.inserted, 2);
+    }
+
+    #[tokio::test]
+    async fn folder_cancellation_preserves_completed_file_and_stops_before_next() {
+        let root = tempfile::tempdir().unwrap();
+        let valid = include_str!("../../fixtures/spotify-history/extended-audio.json");
+        std::fs::write(root.path().join("a.json"), valid).unwrap();
+        std::fs::write(root.path().join("b.json"), valid.replace("1000", "2000")).unwrap();
+        let pool = pool().await;
+        let cancelled = Cell::new(false);
+        let result = import_history_files(
+            &pool,
+            "p",
+            history_json_files(root.path()).unwrap(),
+            || cancelled.get(),
+            |_, phase| {
+                if phase == "completed" {
+                    cancelled.set(true);
+                }
+            },
+        )
+        .await;
+        assert!(result.unwrap_err().contains("cancelled"));
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM streams WHERE profile_id='p'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 2);
+    }
+}
+
 static CANCELLED_IMPORTS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
 
 #[tauri::command]
@@ -180,12 +251,62 @@ fn history_json_files(root: &std::path::Path) -> Result<Vec<std::path::PathBuf>,
     Ok(files)
 }
 
-#[derive(serde::Serialize)]
+#[derive(Debug, serde::Serialize)]
 struct FolderImportSummary {
     files: usize,
     inserted: i64,
     errors: i64,
     skipped: usize,
+}
+
+async fn import_history_files(
+    database: &sqlx::SqlitePool,
+    profile_id: &str,
+    files: Vec<std::path::PathBuf>,
+    mut is_cancelled: impl FnMut() -> bool,
+    mut on_file: impl FnMut(&str, &str),
+) -> Result<FolderImportSummary, String> {
+    let mut summary = FolderImportSummary {
+        files: files.len(),
+        inserted: 0,
+        errors: 0,
+        skipped: 0,
+    };
+    for file in files {
+        if is_cancelled() {
+            return Err("Folder import cancelled; completed files remain imported.".into());
+        }
+        let filename = file
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("history.json")
+            .to_owned();
+        let bytes = std::fs::read(&file).map_err(|e| e.to_string())?;
+        let bytes = history_payload(&filename, bytes)?;
+        on_file(&filename, "validating");
+        match database::import_history_cancellable(
+            database,
+            profile_id,
+            &filename,
+            &bytes,
+            &mut is_cancelled,
+        )
+        .await
+        {
+            Ok(file_summary) => {
+                summary.inserted += file_summary.inserted;
+                summary.errors += file_summary.errors;
+                summary.skipped += usize::from(file_summary.skipped);
+                on_file(&filename, "completed");
+            }
+            Err(error) if error.contains("cancelled") => return Err(error),
+            Err(_) => {
+                summary.errors += 1;
+                on_file(&filename, "failed");
+            }
+        }
+    }
+    Ok(summary)
 }
 
 #[tauri::command]
@@ -201,72 +322,24 @@ async fn import_history_folder(
         return Err("The selected folder contains no JSON history files.".into());
     }
     let cancellation = CANCELLED_IMPORTS.get_or_init(|| Mutex::new(HashSet::new()));
-    let mut summary = FolderImportSummary {
-        files: files.len(),
-        inserted: 0,
-        errors: 0,
-        skipped: 0,
-    };
-    let result = async {
-        for file in files {
-            if cancellation
-                .lock()
-                .map_err(|e| e.to_string())?
-                .contains(&task_id)
-            {
-                return Err("Folder import cancelled; completed files remain imported.".to_owned());
-            }
-            let filename = file
-                .file_name()
-                .and_then(|name| name.to_str())
-                .unwrap_or("history.json")
-                .to_owned();
-            let bytes = std::fs::read(&file).map_err(|e| e.to_string())?;
-            let bytes = history_payload(&filename, bytes)?;
+    let result = import_history_files(
+        &database,
+        &profile_id,
+        files,
+        || cancellation.lock().unwrap().contains(&task_id),
+        |filename, phase| {
             let _ = app.emit(
                 "import-progress",
                 ImportProgress {
-                    phase: "validating",
-                    filename: &filename,
+                    phase,
+                    filename,
                     total: None,
                     inserted: None,
                     errors: None,
                 },
             );
-            match database::import_history_cancellable(
-                &database,
-                &profile_id,
-                &filename,
-                &bytes,
-                || cancellation.lock().unwrap().contains(&task_id),
-            )
-            .await
-            {
-                Ok(file_summary) => {
-                    summary.inserted += file_summary.inserted;
-                    summary.errors += file_summary.errors;
-                    summary.skipped += usize::from(file_summary.skipped);
-                }
-                Err(error) => {
-                    summary.errors += 1;
-                    let _ = app.emit(
-                        "import-progress",
-                        ImportProgress {
-                            phase: "file-failed",
-                            filename: &filename,
-                            total: None,
-                            inserted: None,
-                            errors: None,
-                        },
-                    );
-                    if error.contains("cancelled") {
-                        return Err(error);
-                    }
-                }
-            }
-        }
-        Ok(summary)
-    }
+        },
+    )
     .await;
     if let Ok(mut ids) = cancellation.lock() {
         ids.remove(&task_id);
