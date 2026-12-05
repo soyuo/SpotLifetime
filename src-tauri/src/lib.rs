@@ -627,6 +627,78 @@ async fn export_profile_history(
     Ok(records.len() as u64)
 }
 
+#[tauri::command]
+async fn export_profile_csv(
+    database: tauri::State<'_, sqlx::SqlitePool>,
+    profile_id: String,
+    path: String,
+) -> Result<u64, String> {
+    let records = database::export_profile(&database, &profile_id).await?;
+    let mut csv = String::from(
+        "ended_at,ms_played,title,artist,album,platform,skipped,shuffle,offline,status,source\r\n",
+    );
+    for record in &records {
+        let fields = [
+            record.ended_at.clone(),
+            record.ms_played.to_string(),
+            record.title.clone().unwrap_or_default(),
+            record.artist.clone().unwrap_or_default(),
+            record.album.clone().unwrap_or_default(),
+            record.platform.clone().unwrap_or_default(),
+            record
+                .skipped
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+            record
+                .shuffle
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+            record
+                .offline
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+            record.status.clone(),
+            record.source.clone(),
+        ];
+        csv.push_str(
+            &fields
+                .iter()
+                .map(|field| csv_field(field))
+                .collect::<Vec<_>>()
+                .join(","),
+        );
+        csv.push_str("\r\n");
+    }
+    tokio::fs::write(path, csv.as_bytes())
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(records.len() as u64)
+}
+
+fn csv_field(value: &str) -> String {
+    if value.contains([',', '"', '\r', '\n']) {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod csv_tests {
+    use super::csv_field;
+
+    #[test]
+    fn csv_fields_quote_delimiters_and_double_quotes() {
+        assert_eq!(csv_field("Plain"), "Plain");
+        assert_eq!(csv_field("Artist, feat. Guest"), "\"Artist, feat. Guest\"");
+        assert_eq!(
+            csv_field("A \"quoted\" title"),
+            "\"A \"\"quoted\"\" title\""
+        );
+        assert_eq!(csv_field("line one\nline two"), "\"line one\nline two\"");
+    }
+}
+
 fn estimated_interval_ms(
     previous_uri: &str,
     previous_progress: u64,
@@ -791,7 +863,8 @@ pub fn run() {
             delete_local_profile,
             list_profile_imports,
             delete_profile_import_file,
-            export_profile_history
+            export_profile_history,
+            export_profile_csv
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
