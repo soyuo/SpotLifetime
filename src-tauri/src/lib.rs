@@ -536,11 +536,42 @@ async fn search_library(
 }
 
 #[tauri::command]
+async fn get_catalog_page(
+    database: tauri::State<'_, sqlx::SqlitePool>,
+    profile_id: String,
+    kind: String,
+    search: String,
+    order_by: String,
+    start_inclusive: Option<String>,
+    end_exclusive: Option<String>,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<database::CatalogItem>, String> {
+    database::catalog_page(
+        &database,
+        &profile_id,
+        &kind,
+        &search,
+        &order_by,
+        start_inclusive.as_deref(),
+        end_exclusive.as_deref(),
+        limit,
+        offset,
+    )
+    .await
+}
+
+#[tauri::command]
 async fn get_history_page(
     database: tauri::State<'_, sqlx::SqlitePool>,
     profile_id: String,
     search: String,
     platform: Option<String>,
+    source: Option<String>,
+    status: Option<String>,
+    skipped: Option<bool>,
+    shuffle: Option<bool>,
+    offline: Option<bool>,
     start_inclusive: Option<String>,
     end_exclusive: Option<String>,
     newest_first: bool,
@@ -552,6 +583,11 @@ async fn get_history_page(
         &profile_id,
         &search,
         platform.as_deref(),
+        source.as_deref(),
+        status.as_deref(),
+        skipped,
+        shuffle,
+        offline,
         start_inclusive.as_deref(),
         end_exclusive.as_deref(),
         newest_first,
@@ -1190,6 +1226,7 @@ pub fn run() {
             get_top_artists,
             get_top_albums
             ,search_library,
+            get_catalog_page,
             get_history_page,
             connect_spotify,
             disconnect_spotify,

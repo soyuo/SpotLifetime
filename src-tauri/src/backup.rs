@@ -192,7 +192,7 @@ pub fn restore(database_path: &Path, bytes: &[u8]) -> Result<String, String> {
             )
         })
         .map_err(|e| e.to_string())?;
-    if !(2..=8).contains(&version) {
+    if !(2..=9).contains(&version) {
         return Err("Backup database schema is not supported by this app".into());
     }
     let _: crate::database::AppSettings =
@@ -224,14 +224,14 @@ pub fn restore(database_path: &Path, bytes: &[u8]) -> Result<String, String> {
             |row| row.get(0),
         )
         .map_err(|e| e.to_string())?;
-    let has_analytics_rollups: bool = connection
+    let has_analytics_rollups: bool = version >= 9 && connection
         .query_row(
             "SELECT COUNT(*)=4 FROM restored.sqlite_master WHERE type='table' AND name IN ('analytics_rollup_state','analytics_month_media','analytics_month_patterns','profile_media_stats')",
             [],
             |row| row.get(0),
         )
         .map_err(|e| e.to_string())?;
-    let has_analytics_days: bool = connection
+    let has_analytics_days: bool = version >= 9 && connection
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM restored.sqlite_master WHERE type='table' AND name='analytics_day_totals')",
             [],
@@ -330,6 +330,12 @@ pub fn restore(database_path: &Path, bytes: &[u8]) -> Result<String, String> {
     transaction
         .execute(
             "INSERT OR IGNORE INTO schema_migrations(version) VALUES (8)",
+            [],
+        )
+        .map_err(|e| e.to_string())?;
+    transaction
+        .execute(
+            "INSERT OR IGNORE INTO schema_migrations(version) VALUES (9)",
             [],
         )
         .map_err(|e| e.to_string())?;
