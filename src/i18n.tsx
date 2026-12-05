@@ -177,6 +177,21 @@ const korean: Record<string, string> = {
   "Remove": "제거",
   "Create profile.": "프로필을 만듭니다.",
   "This device": "이 기기",
+  "Software updates": "소프트웨어 업데이트",
+  "Release notes are available on GitHub.": "GitHub에서 릴리스 정보를 확인할 수 있습니다.",
+  "Updates are signature-verified before installation. Your local database stays on this device.": "설치 전에 업데이트 서명을 확인합니다. 로컬 데이터베이스는 이 기기에 유지됩니다.",
+  "Open SpotLifetime to check for signed updates.": "서명된 업데이트를 확인하려면 SpotLifetime을 실행하세요.",
+  "Checking the signed release feed…": "서명된 릴리스 목록을 확인하는 중…",
+  "A signed update is available.": "서명된 업데이트를 사용할 수 있습니다.",
+  "SpotLifetime is up to date.": "SpotLifetime이 최신 버전입니다.",
+  "Update check failed. Download releases manually from GitHub.": "업데이트를 확인하지 못했습니다. GitHub에서 릴리스를 직접 내려받으세요.",
+  "Install verified update?": "검증된 업데이트를 설치할까요?",
+  "The app will close to install the verified update.": "검증된 업데이트를 설치하기 위해 앱이 종료됩니다.",
+  "Downloading and verifying the signed update…": "서명된 업데이트를 내려받아 확인하는 중…",
+  "Update installed. Restart SpotLifetime to finish.": "업데이트를 설치했습니다. 완료하려면 SpotLifetime을 다시 실행하세요.",
+  "Update was not installed.": "업데이트를 설치하지 않았습니다.",
+  "Check for updates": "업데이트 확인",
+  "Review and install": "검토 후 설치",
 };
 
 export function useI18n() {

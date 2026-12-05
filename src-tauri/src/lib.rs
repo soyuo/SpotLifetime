@@ -2,6 +2,33 @@ mod backup;
 mod desktop;
 mod history;
 mod jobs;
+
+#[cfg(test)]
+mod updater_signature_tests {
+    use base64::Engine;
+    use minisign_verify::{PublicKey, Signature};
+
+    #[test]
+    fn signed_update_verifies_and_tampered_payload_is_rejected() {
+        let public_key = PublicKey::decode(include_str!("../tests/fixtures/updater.pub"))
+            .expect("pinned updater key fixture should parse");
+        let encoded = include_str!("../tests/fixtures/updater-signature.txt.sig");
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(encoded.trim())
+            .expect("Tauri signature envelope should be base64");
+        let signature =
+            Signature::decode(std::str::from_utf8(&decoded).expect("signature should be UTF-8"))
+                .expect("signed updater fixture should parse");
+        let payload = include_bytes!("../tests/fixtures/updater-signature.txt");
+
+        assert!(public_key.verify(payload, &signature, true).is_ok());
+        assert!(
+            public_key
+                .verify(b"tampered update payload", &signature, true)
+                .is_err()
+        );
+    }
+}
 use std::sync::{Mutex, OnceLock};
 use tauri::{Emitter, Manager};
 
@@ -1053,6 +1080,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_autostart::init(
             tauri_plugin_autostart::MacosLauncher::LaunchAgent,
             Some(vec!["--autostart".into()]),
