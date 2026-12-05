@@ -1281,6 +1281,9 @@ mod tests {
                 .unwrap();
         }
         let database_startup_ms = startup_started.elapsed().as_millis() as u64;
+        let index_started = Instant::now();
+        ensure_library_index(&pool).await.unwrap();
+        let library_index_ms = index_started.elapsed().as_millis() as u64;
 
         let import_ms = if skip_import {
             let streams: i64 =
@@ -1382,6 +1385,7 @@ mod tests {
             serde_json::json!({
                 "records": expected,
                 "databaseStartupMs": database_startup_ms,
+                "libraryIndexMs": library_index_ms,
                 "importMs": import_ms,
                 "statisticsMs": statistics_ms,
                 "aggregateMs": aggregate_ms,
