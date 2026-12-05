@@ -429,8 +429,9 @@ pub async fn import_history_cancellable(
             *media_id
         } else {
             sqlx::query(
-                "INSERT OR IGNORE INTO media_items(identity_key,media_type,title) VALUES(?, ?, ?)",
+                "INSERT OR IGNORE INTO media_items(spotify_uri,identity_key,media_type,title) VALUES(?, ?, ?, ?)",
             )
+            .bind(&record.media_uri)
             .bind(&identity)
             .bind(if record.media_uri.is_some() {
                 "MUSIC"
@@ -1343,6 +1344,23 @@ pub struct LibraryItem {
 
 #[derive(Debug, serde::Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct CatalogItem {
+    pub media_id: i64,
+    pub title: String,
+    pub plays: i64,
+    pub listening_ms: i64,
+    pub album: Option<String>,
+    pub artist: Option<String>,
+    pub average_ms: Option<i64>,
+    pub skip_rate_percent: Option<i64>,
+    pub first_played: Option<String>,
+    pub last_played: Option<String>,
+    pub listening_days: Option<i64>,
+    pub spotify_uri: Option<String>,
+}
+
+#[derive(Debug, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct HistoryEntry {
     pub stream_id: i64,
     pub ended_at: String,
@@ -1351,6 +1369,10 @@ pub struct HistoryEntry {
     pub ms_played: i64,
     pub platform: Option<String>,
     pub skipped: Option<bool>,
+    pub shuffle: Option<bool>,
+    pub offline: Option<bool>,
+    pub source: String,
+    pub status: String,
 }
 
 pub async fn history_page(
@@ -1358,6 +1380,9 @@ pub async fn history_page(
     profile_id: &str,
     search: &str,
     platform: Option<&str>,
+    source: Option<&str>,
+    status: Option<&str>,
+    skipped: Option<bool>,
     start_inclusive: Option<&str>,
     end_exclusive: Option<&str>,
     newest_first: bool,
@@ -1366,7 +1391,7 @@ pub async fn history_page(
 ) -> Result<Vec<HistoryEntry>, String> {
     let order = if newest_first { "DESC" } else { "ASC" };
     let sql = format!(
-        "SELECT s.id,s.ended_at,m.title,a.name,s.ms_played,s.platform,s.skipped FROM streams s JOIN media_items m ON m.id=s.media_id LEFT JOIN media_artists ma ON ma.media_id=m.id AND ma.is_primary=1 LEFT JOIN artists a ON a.id=ma.artist_id WHERE s.profile_id=? AND s.status IN ('CONFIRMED','ESTIMATED','RECONCILED') AND m.media_type='MUSIC' AND (?='' OR m.title LIKE ? OR COALESCE(a.name,'') LIKE ?) AND (? IS NULL OR s.platform=?) AND (? IS NULL OR s.ended_at>=?) AND (? IS NULL OR s.ended_at<?) ORDER BY s.ended_at {order},s.id {order} LIMIT ? OFFSET ?"
+        "SELECT s.id,s.ended_at,m.title,a.name,s.ms_played,s.platform,s.skipped,s.shuffle,s.offline,COALESCE((SELECT group_concat(DISTINCT i.source) FROM stream_imports si JOIN import_files f ON f.id=si.import_file_id JOIN imports i ON i.id=f.import_id WHERE si.stream_id=s.id),s.source),s.status FROM streams s JOIN media_items m ON m.id=s.media_id LEFT JOIN media_artists ma ON ma.media_id=m.id AND ma.is_primary=1 LEFT JOIN artists a ON a.id=ma.artist_id WHERE s.profile_id=? AND s.status IN ('CONFIRMED','ESTIMATED','RECONCILED') AND m.media_type='MUSIC' AND (?='' OR m.title LIKE ? OR COALESCE(a.name,'') LIKE ?) AND (? IS NULL OR s.platform=?) AND (? IS NULL OR EXISTS(SELECT 1 FROM stream_imports si JOIN import_files f ON f.id=si.import_file_id JOIN imports i ON i.id=f.import_id WHERE si.stream_id=s.id AND i.source=?) OR s.source=? ) AND (? IS NULL OR s.status=?) AND (? IS NULL OR s.skipped=?) AND (? IS NULL OR s.ended_at>=?) AND (? IS NULL OR s.ended_at<?) ORDER BY s.ended_at {order},s.id {order} LIMIT ? OFFSET ?"
     );
     sqlx::query_as::<
         _,
@@ -1378,6 +1403,10 @@ pub async fn history_page(
             i64,
             Option<String>,
             Option<bool>,
+            Option<bool>,
+            Option<bool>,
+            String,
+            String,
         ),
     >(&sql)
     .bind(profile_id)
@@ -1386,6 +1415,13 @@ pub async fn history_page(
     .bind(format!("%{search}%"))
     .bind(platform)
     .bind(platform)
+    .bind(source)
+    .bind(source)
+    .bind(source)
+    .bind(status)
+    .bind(status)
+    .bind(skipped)
+    .bind(skipped)
     .bind(start_inclusive)
     .bind(start_inclusive)
     .bind(end_exclusive)
@@ -1397,7 +1433,7 @@ pub async fn history_page(
     .map(|rows| {
         rows.into_iter()
             .map(
-                |(stream_id, ended_at, title, artist, ms_played, platform, skipped)| HistoryEntry {
+                |(
                     stream_id,
                     ended_at,
                     title,
@@ -1405,6 +1441,22 @@ pub async fn history_page(
                     ms_played,
                     platform,
                     skipped,
+                    shuffle,
+                    offline,
+                    source,
+                    status,
+                )| HistoryEntry {
+                    stream_id,
+                    ended_at,
+                    title,
+                    artist,
+                    ms_played,
+                    platform,
+                    skipped,
+                    shuffle,
+                    offline,
+                    source,
+                    status,
                 },
             )
             .collect()
@@ -1584,6 +1636,168 @@ pub async fn search_library(
                 .collect()
         })
         .map_err(|error| error.to_string())
+}
+
+pub async fn catalog_page(
+    pool: &SqlitePool,
+    profile_id: &str,
+    kind: &str,
+    search: &str,
+    order_by: &str,
+    start_inclusive: Option<&str>,
+    end_exclusive: Option<&str>,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<CatalogItem>, String> {
+    let sort = match order_by {
+        "title" => "title COLLATE NOCASE ASC,1 ASC",
+        "plays" => "plays DESC,title COLLATE NOCASE ASC,1 ASC",
+        "listening" => "listening_ms DESC,title COLLATE NOCASE ASC,1 ASC",
+        "first" => "first_played ASC,title COLLATE NOCASE ASC,1 ASC",
+        "last" => "last_played DESC,title COLLATE NOCASE ASC,1 ASC",
+        _ => return Err("Unsupported library sort order".into()),
+    };
+    if !matches!(kind, "tracks" | "artists" | "albums") {
+        return Err("Unsupported library category".into());
+    }
+    let bounded = start_inclusive.is_some() || end_exclusive.is_some();
+    let like = format!("%{search}%");
+    let rows = if !bounded {
+        ensure_analytics_rollups(pool, profile_id).await?;
+        let sql = match kind {
+            "tracks" => format!(
+                "SELECT m.id,m.title,stats.plays,stats.listening_ms,al.name,(SELECT group_concat(a.name, ', ') FROM media_artists ma JOIN artists a ON a.id=ma.artist_id WHERE ma.media_id=m.id ORDER BY ma.credit_order),stats.listening_ms/NULLIF(stats.plays,0),stats.skipped*100/NULLIF(stats.plays,0),stats.first_played,stats.last_played,stats.listening_days,m.spotify_uri FROM profile_media_stats stats JOIN media_items m ON m.id=stats.media_id LEFT JOIN albums al ON al.id=m.album_id WHERE stats.profile_id=? AND m.media_type='MUSIC' AND m.title LIKE ? ORDER BY {sort} LIMIT ? OFFSET ?"
+            ),
+            "artists" => format!(
+                "SELECT a.id,a.name,SUM(stats.plays),SUM(stats.listening_ms),NULL,NULL,SUM(stats.listening_ms)/NULLIF(SUM(stats.plays),0),SUM(stats.skipped)*100/NULLIF(SUM(stats.plays),0),MIN(stats.first_played),MAX(stats.last_played),NULL,NULL FROM profile_media_stats stats JOIN media_artists ma ON ma.media_id=stats.media_id JOIN artists a ON a.id=ma.artist_id WHERE stats.profile_id=? AND a.name LIKE ? GROUP BY a.id,a.name ORDER BY {sort} LIMIT ? OFFSET ?"
+            ),
+            _ => format!(
+                "SELECT a.id,a.name,SUM(stats.plays),SUM(stats.listening_ms),NULL,NULL,SUM(stats.listening_ms)/NULLIF(SUM(stats.plays),0),SUM(stats.skipped)*100/NULLIF(SUM(stats.plays),0),MIN(stats.first_played),MAX(stats.last_played),NULL,NULL FROM profile_media_stats stats JOIN media_items m ON m.id=stats.media_id JOIN albums a ON a.id=m.album_id WHERE stats.profile_id=? AND a.name LIKE ? GROUP BY a.id,a.name ORDER BY {sort} LIMIT ? OFFSET ?"
+            ),
+        };
+        sqlx::query_as::<
+            _,
+            (
+                i64,
+                String,
+                i64,
+                i64,
+                Option<String>,
+                Option<String>,
+                Option<i64>,
+                Option<i64>,
+                Option<String>,
+                Option<String>,
+                Option<i64>,
+                Option<String>,
+            ),
+        >(&sql)
+        .bind(profile_id)
+        .bind(&like)
+        .bind(limit.clamp(1, 100))
+        .bind(offset.max(0))
+        .fetch_all(pool)
+        .await
+        .map_err(|error| error.to_string())?
+    } else {
+        let entity = match kind {
+            "tracks" => "m.id,m.title",
+            "artists" => "a.id,a.name",
+            _ => "al.id,al.name",
+        };
+        let joins = match kind {
+            "tracks" => {
+                "JOIN media_items m ON m.id=s.media_id LEFT JOIN albums al ON al.id=m.album_id LEFT JOIN media_artists ma ON ma.media_id=m.id AND ma.is_primary=1 LEFT JOIN artists a ON a.id=ma.artist_id"
+            }
+            "artists" => {
+                "JOIN media_items m ON m.id=s.media_id JOIN media_artists ma ON ma.media_id=m.id JOIN artists a ON a.id=ma.artist_id"
+            }
+            _ => "JOIN media_items m ON m.id=s.media_id JOIN albums al ON al.id=m.album_id",
+        };
+        let search_expression = match kind {
+            "tracks" => {
+                "m.title LIKE ? OR COALESCE(a.name,'') LIKE ? OR COALESCE(al.name,'') LIKE ?"
+            }
+            "artists" => "a.name LIKE ?",
+            _ => "al.name LIKE ?",
+        };
+        let extra = if kind == "tracks" {
+            "MAX(al.name) AS album,(SELECT group_concat(ar.name, ', ') FROM media_artists x JOIN artists ar ON ar.id=x.artist_id WHERE x.media_id=m.id ORDER BY x.credit_order) AS artist,CAST(AVG(s.ms_played) AS INTEGER) AS average_ms,SUM(CASE WHEN s.skipped=1 THEN 1 ELSE 0 END)*100/NULLIF(COUNT(*),0) AS skip_rate_percent,MIN(s.ended_at) AS first_played,MAX(s.ended_at) AS last_played,COUNT(DISTINCT substr(s.ended_at,1,10)) AS listening_days,MAX(m.spotify_uri) AS spotify_uri"
+        } else {
+            "NULL AS album,NULL AS artist,CAST(AVG(s.ms_played) AS INTEGER) AS average_ms,SUM(CASE WHEN s.skipped=1 THEN 1 ELSE 0 END)*100/NULLIF(COUNT(*),0) AS skip_rate_percent,MIN(s.ended_at) AS first_played,MAX(s.ended_at) AS last_played,COUNT(DISTINCT substr(s.ended_at,1,10)) AS listening_days,NULL AS spotify_uri"
+        };
+        let sql = format!(
+            "SELECT {entity},COUNT(*) AS plays,SUM(s.ms_played) AS listening_ms,{extra} FROM streams s {joins} WHERE s.profile_id=? AND s.status='CONFIRMED' AND m.media_type='MUSIC' AND ({search_expression}) AND (? IS NULL OR s.ended_at>=?) AND (? IS NULL OR s.ended_at<?) GROUP BY {entity} ORDER BY {sort} LIMIT ? OFFSET ?"
+        );
+        let mut query = sqlx::query_as::<
+            _,
+            (
+                i64,
+                String,
+                i64,
+                i64,
+                Option<String>,
+                Option<String>,
+                Option<i64>,
+                Option<i64>,
+                Option<String>,
+                Option<String>,
+                Option<i64>,
+                Option<String>,
+            ),
+        >(&sql)
+        .bind(profile_id);
+        match kind {
+            "tracks" => {
+                query = query.bind(&like).bind(&like).bind(&like);
+            }
+            _ => {
+                query = query.bind(&like);
+            }
+        }
+        query
+            .bind(start_inclusive)
+            .bind(start_inclusive)
+            .bind(end_exclusive)
+            .bind(end_exclusive)
+            .bind(limit.clamp(1, 100))
+            .bind(offset.max(0))
+            .fetch_all(pool)
+            .await
+            .map_err(|error| error.to_string())?
+    };
+    Ok(rows
+        .into_iter()
+        .map(
+            |(
+                media_id,
+                title,
+                plays,
+                listening_ms,
+                album,
+                artist,
+                average_ms,
+                skip_rate_percent,
+                first_played,
+                last_played,
+                listening_days,
+                spotify_uri,
+            )| CatalogItem {
+                media_id,
+                title,
+                plays,
+                listening_ms,
+                album,
+                artist,
+                average_ms,
+                skip_rate_percent,
+                first_played,
+                last_played,
+                listening_days,
+                spotify_uri,
+            },
+        )
+        .collect())
 }
 
 pub async fn period_totals(
@@ -1792,7 +2006,7 @@ pub async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::Error> {
             .await?;
     }
     if version < 9 {
-        sqlx::raw_sql("ALTER TABLE profile_media_stats ADD COLUMN skipped INTEGER NOT NULL DEFAULT 0; ALTER TABLE profile_media_stats ADD COLUMN first_played TEXT; ALTER TABLE profile_media_stats ADD COLUMN last_played TEXT; ALTER TABLE profile_media_stats ADD COLUMN listening_days INTEGER NOT NULL DEFAULT 0")
+        sqlx::raw_sql("ALTER TABLE profile_media_stats ADD COLUMN skipped INTEGER NOT NULL DEFAULT 0; ALTER TABLE profile_media_stats ADD COLUMN first_played TEXT; ALTER TABLE profile_media_stats ADD COLUMN last_played TEXT; ALTER TABLE profile_media_stats ADD COLUMN listening_days INTEGER NOT NULL DEFAULT 0; DELETE FROM analytics_rollup_state")
             .execute(&mut *tx)
             .await?;
         sqlx::query("INSERT INTO schema_migrations(version) VALUES (9)")
@@ -2775,6 +2989,81 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn catalog_page_filters_period_and_returns_supported_track_metrics() {
+        let pool = memory_db().await;
+        migrate(&pool).await.unwrap();
+        sqlx::query("INSERT INTO profiles(id,name) VALUES('p','Local'),('other','Other')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        import_history(&pool, "p", "library.json", br#"[{"ts":"2024-01-02T03:04:05Z","ms_played":60000,"platform":"Android","spotify_track_uri":"spotify:track:a","master_metadata_track_name":"Amber","master_metadata_album_artist_name":"Artist","master_metadata_album_album_name":"Album A","skipped":false},{"ts":"2024-01-04T03:04:05Z","ms_played":30000,"platform":"Android","spotify_track_uri":"spotify:track:a","master_metadata_track_name":"Amber","master_metadata_album_artist_name":"Artist","master_metadata_album_album_name":"Album A","skipped":true}]"#)
+            .await
+            .unwrap();
+        import_history(&pool, "other", "other.json", br#"[{"ts":"2024-01-03T03:04:05Z","ms_played":90000,"spotify_track_uri":"spotify:track:a","master_metadata_track_name":"Amber"}]"#)
+            .await
+            .unwrap();
+
+        let all = catalog_page(
+            &pool,
+            "p",
+            "tracks",
+            "Amber",
+            "listening",
+            None,
+            None,
+            50,
+            0,
+        )
+        .await
+        .unwrap();
+        assert_eq!(all.len(), 1);
+        assert_eq!(
+            (
+                all[0].plays,
+                all[0].listening_ms,
+                all[0].average_ms,
+                all[0].skip_rate_percent,
+                all[0].listening_days,
+                all[0].album.as_deref(),
+                all[0].artist.as_deref(),
+                all[0].spotify_uri.as_deref(),
+            ),
+            (
+                2,
+                90_000,
+                Some(45_000),
+                Some(50),
+                Some(2),
+                Some("Album A"),
+                Some("Artist"),
+                Some("spotify:track:a"),
+            )
+        );
+        let period = catalog_page(
+            &pool,
+            "p",
+            "tracks",
+            "",
+            "first",
+            Some("2024-01-04T00:00:00Z"),
+            Some("2024-01-05T00:00:00Z"),
+            50,
+            0,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            (period.len(), period[0].plays, period[0].skip_rate_percent),
+            (1, 1, Some(100))
+        );
+        assert!(
+            catalog_page(&pool, "p", "tracks", "", "unknown", None, None, 50, 0)
+                .await
+                .is_err()
+        );
+    }
+
+    #[tokio::test]
     async fn history_page_applies_profile_search_platform_dates_and_order() {
         let pool = memory_db().await;
         migrate(&pool).await.unwrap();
@@ -2789,6 +3078,9 @@ mod tests {
             "p",
             "",
             Some("Android"),
+            Some("SPOTIFY_EXTENDED_EXPORT"),
+            Some("CONFIRMED"),
+            None,
             Some("2024-01-01T00:00:00Z"),
             Some("2024-02-01T00:00:00Z"),
             true,
@@ -2802,15 +3094,21 @@ mod tests {
             (rows[0].title.as_str(), rows[0].platform.as_deref()),
             ("Amber", Some("Android"))
         );
+        assert_eq!(rows[0].source, "SPOTIFY_EXTENDED_EXPORT");
+        assert_eq!(rows[0].status, "CONFIRMED");
         assert!(
-            history_page(&pool, "p", "missing", None, None, None, true, 100, 0)
-                .await
-                .unwrap()
-                .is_empty()
-        );
-        let newest = history_page(&pool, "p", "", None, None, None, true, 1, 0)
+            history_page(
+                &pool, "p", "missing", None, None, None, None, None, None, true, 100, 0
+            )
             .await
-            .unwrap();
+            .unwrap()
+            .is_empty()
+        );
+        let newest = history_page(
+            &pool, "p", "", None, None, None, None, None, None, true, 1, 0,
+        )
+        .await
+        .unwrap();
         assert_eq!(newest[0].title, "Blue");
     }
 
