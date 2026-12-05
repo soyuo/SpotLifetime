@@ -42,3 +42,5 @@ The axe-core jsdom suite now checks the onboarding welcome and Settings surfaces
 ### Narrow viewport check (2026-12-06)
 
 At a 320 CSS-pixel viewport, onboarding initially overflowed because ody imposed a 360px minimum width. The minimum is now 320px with compact onboarding header/content spacing and a responsive welcome heading. A live Edge viewport check measured document/body widths of 320px and visually reviewed the welcome screen; no horizontal overflow remained. This check covers the onboarding welcome screen only, not every route at browser zoom levels.
+
+At a 200% equivalent layout viewport (640 CSS pixels), onboarding measured document/body widths of 640px with no elements extending beyond the viewport. This is a viewport simulation in Edge, not a complete browser zoom review of every route.
