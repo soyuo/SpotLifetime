@@ -3,6 +3,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import Library from "./Library";
+import { LanguageContext, translate, type AppLanguage, useI18n } from "./i18n";
 const bars = [28, 56, 88, 120, 72, 104, 44, 80, 36];
 
 function PrimaryButton({ children, onClick }: { children: React.ReactNode; onClick: () => void }) {
@@ -10,11 +11,13 @@ function PrimaryButton({ children, onClick }: { children: React.ReactNode; onCli
 }
 
 function StepProgress({ step, count }: { step: number; count: number }) {
-  return <div className="progress"><span>STEP {step + 1} OF {count}</span><div className="dots" aria-label={`Step ${step + 1} of ${count}`}>{Array.from({ length: count }, (_, i) => <i key={i} className={i === step ? "active" : ""} />)}</div></div>;
+  const { t } = useI18n();
+  return <div className="progress"><span>{t("STEP")} {step + 1} {t("OF")} {count}</span><div className="dots" aria-label={`${t("Step")} ${step + 1} ${t("OF")} ${count}`}>{Array.from({ length: count }, (_, i) => <i key={i} className={i === step ? "active" : ""} />)}</div></div>;
 }
 
 function App() {
   const [step, setStep] = useState(0);
+  const [language, setLanguage] = useState<AppLanguage>(() => localStorage.getItem("language") === "ko" ? "ko" : "en");
   const [showLibrary, setShowLibrary] = useState(false);
   const [openSettingsSignal, setOpenSettingsSignal] = useState(0);
   const [status, setStatus] = useState("");
@@ -36,6 +39,9 @@ function App() {
       setTimeUnit(settings.listeningUnit);
       setSpotifyClientId(settings.spotifyClientId);
       setTrackingEnabled(settings.spotifyLiveTracking);
+      const savedLanguage: AppLanguage = settings.language === "ko" ? "ko" : "en";
+      setLanguage(savedLanguage);
+      localStorage.setItem("language", savedLanguage);
       localStorage.setItem("appearance", settings.theme);
       localStorage.setItem("time-format", settings.timeFormat);
       localStorage.setItem("listening-unit", settings.listeningUnit);
@@ -80,6 +86,12 @@ function App() {
     localStorage.setItem(key === "theme" ? "appearance" : key, value);
     if (isTauri()) void invoke("set_app_setting", { key, value }).catch(error => setStatus(String(error)));
   };
+  const changeLanguage = (next: AppLanguage) => {
+    setLanguage(next);
+    persistSetting("language", next);
+  };
+  const t = (text: string) => translate(language, text);
+  const languageContext = { language, changeLanguage };
   useEffect(() => {
     if (!isTauri()) return;
     let unlisten: (() => void) | undefined;
@@ -92,13 +104,13 @@ function App() {
     return () => unlisten?.();
   }, []);
   const steps = [
-    { title: <>Your music.<br />Your lifetime.</>, description: "Discover your entire Spotify listening history, beyond the limits of a single year. Everything in one place, on your own device.", action: "Get Started" },
-    { title: <>Make it<br />feel like yours.</>, description: "Choose the appearance that feels right. You can change it any time in settings.", action: "Continue" },
-    { title: <>Bring your<br />listening history.</>, description: "Import your Spotify Extended Streaming History JSON files. Your data stays on this device.", action: "Choose history file" },
-    { title: <>Importing your<br />history.</>, description: "Your files are validated, normalized, checked for duplicates, and saved locally.", action: "Continue" },
-    { title: <>Your history is<br />ready to explore.</>, description: "Your listening history has been added to your local library.", action: "Continue" },
-    { title: <>Track new listening<br />with Spotify.</>, description: "Connect your Spotify account to track new listening. This step is optional.", action: "Skip for now" },
-    { title: <>You're all set.</>, description: "Your private listening history is ready on this device.", action: "Open SpotLifetime" },
+    { title: ["Your music.", "Your lifetime."], description: "Discover your entire Spotify listening history, beyond the limits of a single year. Everything in one place, on your own device.", action: "Get Started" },
+    { title: ["Make it", "feel like yours."], description: "Choose the appearance that feels right. You can change it any time in settings.", action: "Continue" },
+    { title: ["Bring your", "listening history."], description: "Import your Spotify Extended Streaming History JSON files. Your data stays on this device.", action: "Choose history file" },
+    { title: ["Importing your", "history."], description: "Your files are validated, normalized, checked for duplicates, and saved locally.", action: "Continue" },
+    { title: ["Your history is", "ready to explore."], description: "Your listening history has been added to your local library.", action: "Continue" },
+    { title: ["Track new listening", "with Spotify."], description: "Connect your Spotify account to track new listening. This step is optional.", action: "Skip for now" },
+    { title: ["You're all set."], description: "Your private listening history is ready on this device.", action: "Open SpotLifetime" },
   ];
   const current = steps[step];
 
@@ -179,24 +191,26 @@ function App() {
 
   const trackerState = !trackingEnabled ? "DISABLED" : /rate limited/i.test(status) ? "RATE_LIMITED" : /reconnect|not connected/i.test(status) ? "DISCONNECTED" : /network|failed to fetch|timed out/i.test(status) ? "OFFLINE" : spotifyPlayback?.state ?? "IDLE";
 
-  if (showLibrary) return <Library openSettingsSignal={openSettingsSignal} />;
+  if (showLibrary) return <LanguageContext.Provider value={languageContext}><Library openSettingsSignal={openSettingsSignal} /></LanguageContext.Provider>;
 
   return (
+    <LanguageContext.Provider value={languageContext}>
     <main className={`onboarding theme-${theme}`}>
-      <header className="onboarding-header"><div className="brand"><span className="brand-mark">▮▮▮</span> SpotLifetime</div><button className="language" type="button">◎　한국어 / English　⌄</button></header>
+      <header className="onboarding-header"><div className="brand"><span className="brand-mark">▮▮▮</span> SpotLifetime</div><button className="language" type="button" aria-label={language === "en" ? "Switch to Korean" : "영어로 변경"} onClick={() => changeLanguage(language === "en" ? "ko" : "en")}>{language === "en" ? "한국어" : "English"}　⌄</button></header>
       <section className="onboarding-content" aria-live="polite">
         <StepProgress step={step} count={steps.length} />
         {step === 0 && <div className="hero-bars" aria-hidden="true">{bars.map((height, i) => <i key={i} style={{ height }} />)}</div>}
-        {step === 1 && <div className="appearance-form"><div className="theme-options">{["dark", "light", "system"].map(option => <button key={option} type="button" aria-pressed={theme === option} className={`theme-card ${theme === option ? "selected" : ""}`} onClick={() => { setTheme(option); persistSetting("theme", option); }}><span className={`theme-preview ${option}-preview`} />{option[0].toUpperCase() + option.slice(1)}{theme === option && <b>✓</b>}</button>)}</div><label>Time format<div className="segmented">{["12h", "24h"].map(value => <button key={value} type="button" aria-pressed={timeFormat === value} onClick={() => { setTimeFormat(value); persistSetting("time-format", value); }}>{value}</button>)}</div></label><label>Listening time unit<div className="segmented">{["minutes", "hours", "days"].map(value => <button key={value} type="button" aria-pressed={timeUnit === value} onClick={() => { setTimeUnit(value); persistSetting("listening-unit", value); }}>{value}</button>)}</div></label></div>}
-        {step === 2 && <div className="import-box"><p>Select a Spotify Extended Streaming History JSON or ZIP file. Data is imported only into your local database.</p><button type="button" className="primary" onClick={importHistory}>Choose history file</button><button type="button" onClick={() => setStep(5)}>Continue without importing</button>{status && <p role="status">{status}</p>}</div>}
-        {step === 3 && <div className="import-box"><p role="status">{status || "Preparing import…"}</p><progress max="100" value={progress} aria-label="Import progress" /><button type="button" onClick={() => taskId && invoke("cancel_history_import", { taskId })}>Cancel import</button></div>}
-        {step === 4 && <div className="import-box"><strong>Import summary</strong><p>{importResult ? `${importResult.inserted} records saved · ${importResult.errors} invalid rows skipped` : status || "No history file imported yet."}</p></div>}
-        {step === 5 && <div className="import-box spotify-connect"><p>Live tracking is optional. Your local library works without connecting an account.</p><p>Create a Spotify Developer app and register a 127.0.0.1 loopback redirect to use this feature. <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">Open Spotify Developer Dashboard</a></p><label>Spotify app client ID<input value={spotifyClientId} onChange={(event) => { setSpotifyClientId(event.target.value); persistSetting("spotify-client-id", event.target.value); }} autoComplete="off" /></label><div className="spotify-actions"><button type="button" onClick={connectSpotify} disabled={spotifyBusy}>{spotifyBusy ? "Waiting for authorization…" : "Connect Spotify"}</button><button type="button" onClick={checkSpotifyPlayback}>Check current playback</button><button type="button" onClick={() => invoke("disconnect_spotify").then(() => setStatus("Spotify disconnected; saved tokens removed."), (error) => setStatus(String(error)))}>Disconnect</button></div><label><input type="checkbox" checked={trackingEnabled} onChange={(event) => { setTrackingEnabled(event.target.checked); persistSetting("spotify-live-tracking", String(event.target.checked)); }} /> Enable optional 30-second playback tracking</label><p>Tracker state: {trackerState}</p><p>Captured intervals are marked estimated and are excluded from confirmed listening totals.</p>{spotifyPlayback && <p>Now playing: {spotifyPlayback.title ?? "Unknown track"} — {spotifyPlayback.artist ?? "Unknown artist"}</p>}{status && <p role="status">{status}</p>}</div>}
-        <div className="welcome-copy"><h1>{current.title}</h1><p>{current.description}</p></div>
-        {step !== 2 && step !== 3 && <PrimaryButton onClick={() => step < steps.length - 1 ? setStep(step + 1) : setShowLibrary(true)}>{current.action}</PrimaryButton>}
+        {step === 1 && <div className="appearance-form"><div className="theme-options">{["dark", "light", "system"].map(option => <button key={option} type="button" aria-pressed={theme === option} className={`theme-card ${theme === option ? "selected" : ""}`} onClick={() => { setTheme(option); persistSetting("theme", option); }}><span className={`theme-preview ${option}-preview`} />{option[0].toUpperCase() + option.slice(1)}{theme === option && <b>✓</b>}</button>)}</div><label>{t("Time format")}<div className="segmented">{["12h", "24h"].map(value => <button key={value} type="button" aria-pressed={timeFormat === value} onClick={() => { setTimeFormat(value); persistSetting("time-format", value); }}>{value}</button>)}</div></label><label>{t("Listening time unit")}<div className="segmented">{["minutes", "hours", "days"].map(value => <button key={value} type="button" aria-pressed={timeUnit === value} onClick={() => { setTimeUnit(value); persistSetting("listening-unit", value); }}>{value}</button>)}</div></label></div>}
+        {step === 2 && <div className="import-box"><p>{t("Select a Spotify Extended Streaming History JSON or ZIP file. Data is imported only into your local database.")}</p><button type="button" className="primary" onClick={importHistory}>{t("Choose history file")}</button><button type="button" onClick={() => setStep(5)}>{t("Continue without importing")}</button>{status && <p role="status">{status}</p>}</div>}
+        {step === 3 && <div className="import-box"><p role="status">{status || t("Preparing import…")}</p><progress max="100" value={progress} aria-label={t("Import progress")} /><button type="button" onClick={() => taskId && invoke("cancel_history_import", { taskId })}>{t("Cancel import")}</button></div>}
+        {step === 4 && <div className="import-box"><strong>{t("Import summary")}</strong><p>{importResult ? `${importResult.inserted} records saved · ${importResult.errors} invalid rows skipped` : status || "No history file imported yet."}</p></div>}
+        {step === 5 && <div className="import-box spotify-connect"><p>{t("Live tracking is optional. Your local library works without connecting an account.")}</p><p>{t("Create a Spotify Developer app and register a 127.0.0.1 loopback redirect to use this feature.")}<a href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">{t("Open Spotify Developer Dashboard")}</a></p><label>{t("Spotify app client ID")}<input value={spotifyClientId} onChange={(event) => { setSpotifyClientId(event.target.value); persistSetting("spotify-client-id", event.target.value); }} autoComplete="off" /></label><div className="spotify-actions"><button type="button" onClick={connectSpotify} disabled={spotifyBusy}>{spotifyBusy ? "Waiting for authorization…" : "Connect Spotify"}</button><button type="button" onClick={checkSpotifyPlayback}>{t("Check current playback")}</button><button type="button" onClick={() => invoke("disconnect_spotify").then(() => setStatus("Spotify disconnected; saved tokens removed."), (error) => setStatus(String(error)))}>{t("Disconnect")}</button></div><label><input type="checkbox" checked={trackingEnabled} onChange={(event) => { setTrackingEnabled(event.target.checked); persistSetting("spotify-live-tracking", String(event.target.checked)); }} />{t("Enable optional 30-second playback tracking")}</label><p>Tracker state: {trackerState}</p><p>{t("Captured intervals are marked estimated and are excluded from confirmed listening totals.")}</p>{spotifyPlayback && <p>Now playing: {spotifyPlayback.title ?? "Unknown track"} — {spotifyPlayback.artist ?? "Unknown artist"}</p>}{status && <p role="status">{status}</p>}</div>}
+        <div className="welcome-copy"><h1>{current.title.map((line, index) => <span key={line}>{index > 0 && <br />}{t(line)}</span>)}</h1><p>{t(current.description)}</p></div>
+        {step !== 2 && step !== 3 && <PrimaryButton onClick={() => step < steps.length - 1 ? setStep(step + 1) : setShowLibrary(true)}>{t(current.action)}</PrimaryButton>}
       </section>
-      <footer>Your listening history stays on your device. No account required.</footer>
+      <footer>{t("Your listening history stays on your device. No account required.")}</footer>
     </main>
+    </LanguageContext.Provider>
   );
 }
 

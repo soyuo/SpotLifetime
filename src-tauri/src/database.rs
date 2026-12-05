@@ -405,6 +405,11 @@ pub async fn import_history_cancellable(
     sqlx::query("INSERT INTO import_files(id,import_id,filename,sha256,file_size,detected_schema,status) VALUES(?,?,?,?,?,?,'COMPLETED')")
         .bind(&file_id).bind(&import_id).bind(filename).bind(&hash).bind(bytes.len() as i64).bind(schema.as_str()).execute(&mut *tx).await.map_err(|e| e.to_string())?;
     let mut seen_in_file = std::collections::HashMap::<String, i64>::new();
+    let mut media_ids = std::collections::HashMap::<String, i64>::new();
+    let mut artist_ids = std::collections::HashMap::<String, i64>::new();
+    let mut linked_artists = std::collections::HashSet::<(i64, i64)>::new();
+    let mut album_ids = std::collections::HashMap::<String, i64>::new();
+    let mut linked_albums = std::collections::HashSet::<i64>::new();
     let mut duplicate_count = 0_i64;
     let mut inserted_count = 0_i64;
     for (i, record) in records.iter().enumerate() {
@@ -415,62 +420,86 @@ pub async fn import_history_cancellable(
             .media_uri
             .clone()
             .unwrap_or_else(|| format!("unknown:{}", record.title.as_deref().unwrap_or("")));
-        sqlx::query(
-            "INSERT OR IGNORE INTO media_items(identity_key,media_type,title) VALUES(?, ?, ?)",
-        )
-        .bind(&identity)
-        .bind(if record.media_uri.is_some() {
-            "MUSIC"
+        let media_id = if let Some(media_id) = media_ids.get(&identity) {
+            *media_id
         } else {
-            "UNKNOWN"
-        })
-        .bind(record.title.as_deref().unwrap_or("Unknown media"))
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| e.to_string())?;
-        let media_id: i64 = sqlx::query_scalar("SELECT id FROM media_items WHERE identity_key=?")
-            .bind(&identity)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(|e| e.to_string())?;
-        if let Some(artist) = record.artist.as_deref().filter(|v| !v.is_empty()) {
-            sqlx::query("INSERT OR IGNORE INTO artists(name,normalized_name) VALUES(?,?)")
-                .bind(artist)
-                .bind(artist.to_lowercase())
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| e.to_string())?;
-            let artist_id: i64 = sqlx::query_scalar(
-                "SELECT id FROM artists WHERE normalized_name=? AND name=? ORDER BY id LIMIT 1",
-            )
-            .bind(artist.to_lowercase())
-            .bind(artist)
-            .fetch_one(&mut *tx)
-            .await
-            .map_err(|e| e.to_string())?;
             sqlx::query(
-                "INSERT OR IGNORE INTO media_artists(media_id,artist_id,is_primary) VALUES(?,?,1)",
+                "INSERT OR IGNORE INTO media_items(identity_key,media_type,title) VALUES(?, ?, ?)",
             )
-            .bind(media_id)
-            .bind(artist_id)
+            .bind(&identity)
+            .bind(if record.media_uri.is_some() {
+                "MUSIC"
+            } else {
+                "UNKNOWN"
+            })
+            .bind(record.title.as_deref().unwrap_or("Unknown media"))
             .execute(&mut *tx)
             .await
             .map_err(|e| e.to_string())?;
-        }
-        if let Some(album) = record.album.as_deref().filter(|v| !v.is_empty()) {
-            sqlx::query("INSERT INTO albums(name) SELECT ? WHERE NOT EXISTS(SELECT 1 FROM albums WHERE name=?)").bind(album).bind(album).execute(&mut *tx).await.map_err(|e| e.to_string())?;
-            let album_id: i64 =
-                sqlx::query_scalar("SELECT id FROM albums WHERE name=? ORDER BY id LIMIT 1")
-                    .bind(album)
+            let media_id: i64 =
+                sqlx::query_scalar("SELECT id FROM media_items WHERE identity_key=?")
+                    .bind(&identity)
                     .fetch_one(&mut *tx)
                     .await
                     .map_err(|e| e.to_string())?;
-            sqlx::query("UPDATE media_items SET album_id=? WHERE id=? AND album_id IS NULL")
-                .bind(album_id)
+            media_ids.insert(identity.clone(), media_id);
+            media_id
+        };
+        if let Some(artist) = record.artist.as_deref().filter(|v| !v.is_empty()) {
+            let artist_id = if let Some(artist_id) = artist_ids.get(artist) {
+                *artist_id
+            } else {
+                sqlx::query("INSERT OR IGNORE INTO artists(name,normalized_name) VALUES(?,?)")
+                    .bind(artist)
+                    .bind(artist.to_lowercase())
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                let artist_id: i64 = sqlx::query_scalar(
+                    "SELECT id FROM artists WHERE normalized_name=? AND name=? ORDER BY id LIMIT 1",
+                )
+                .bind(artist.to_lowercase())
+                .bind(artist)
+                .fetch_one(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?;
+                artist_ids.insert(artist.to_owned(), artist_id);
+                artist_id
+            };
+            if linked_artists.insert((media_id, artist_id)) {
+                sqlx::query(
+                    "INSERT OR IGNORE INTO media_artists(media_id,artist_id,is_primary) VALUES(?,?,1)",
+                )
                 .bind(media_id)
+                .bind(artist_id)
                 .execute(&mut *tx)
                 .await
                 .map_err(|e| e.to_string())?;
+            }
+        }
+        if let Some(album) = record.album.as_deref().filter(|v| !v.is_empty()) {
+            let album_id = if let Some(album_id) = album_ids.get(album) {
+                *album_id
+            } else {
+                sqlx::query("INSERT INTO albums(name) SELECT ? WHERE NOT EXISTS(SELECT 1 FROM albums WHERE name=?)")
+                    .bind(album).bind(album).execute(&mut *tx).await.map_err(|e| e.to_string())?;
+                let album_id: i64 =
+                    sqlx::query_scalar("SELECT id FROM albums WHERE name=? ORDER BY id LIMIT 1")
+                        .bind(album)
+                        .fetch_one(&mut *tx)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                album_ids.insert(album.to_owned(), album_id);
+                album_id
+            };
+            if linked_albums.insert(media_id) {
+                sqlx::query("UPDATE media_items SET album_id=? WHERE id=? AND album_id IS NULL")
+                    .bind(album_id)
+                    .bind(media_id)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
         }
         let ended = record
             .ended_at
@@ -512,25 +541,15 @@ pub async fn import_history_cancellable(
         .execute(&mut *tx)
         .await
         .map_err(|e| e.to_string())?;
-        if let Some(official_id) = sqlx::query_scalar::<_, i64>(
-            "SELECT id FROM streams WHERE profile_id=? AND fingerprint=? ORDER BY id LIMIT 1",
+        reconcile_estimated_streams(
+            &mut tx,
+            profile_id,
+            stream_id,
+            media_id,
+            &ended,
+            record.ms_played,
         )
-        .bind(profile_id)
-        .bind(&fingerprint)
-        .fetch_optional(&mut *tx)
-        .await
-        .map_err(|e| e.to_string())?
-        {
-            reconcile_estimated_streams(
-                &mut tx,
-                profile_id,
-                official_id,
-                media_id,
-                &ended,
-                record.ms_played,
-            )
-            .await?;
-        }
+        .await?;
     }
     let count = records.len() as i64 + row_errors.len() as i64;
     let error_count = row_errors.len() as i64;
@@ -1140,6 +1159,7 @@ async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::Error> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{fs, time::Instant};
 
     async fn memory_db() -> SqlitePool {
         let pool = SqlitePoolOptions::new()
@@ -1150,6 +1170,181 @@ mod tests {
         sqlx::query("CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
             .execute(&pool).await.unwrap();
         pool
+    }
+
+    #[tokio::test]
+    #[ignore = "set SPOTLIFETIME_BENCH_FILE to generated JSON and run explicitly"]
+    async fn benchmark_generated_history_dataset() {
+        let input_path = std::env::var("SPOTLIFETIME_BENCH_FILE")
+            .expect("SPOTLIFETIME_BENCH_FILE must name generated history JSON");
+        let expected = std::env::var("SPOTLIFETIME_BENCH_RECORDS")
+            .unwrap_or_else(|_| "1000000".into())
+            .parse::<i64>()
+            .unwrap();
+        let input = fs::read(input_path).unwrap();
+        let database_path = std::env::var_os("SPOTLIFETIME_BENCH_DB").map(std::path::PathBuf::from);
+        let directory = if database_path.is_none() {
+            Some(tempfile::tempdir().unwrap())
+        } else {
+            None
+        };
+        let database_path = database_path
+            .or_else(|| {
+                directory
+                    .as_ref()
+                    .map(|dir| dir.path().join("benchmark.sqlite"))
+            })
+            .unwrap();
+        let skip_import = std::env::var_os("SPOTLIFETIME_BENCH_SKIP_IMPORT").is_some();
+        assert_eq!(database_path.exists(), skip_import);
+
+        if std::env::var_os("SPOTLIFETIME_BENCH_PROFILE_PARSER").is_some() {
+            let text = std::str::from_utf8(&input).unwrap();
+            let started = Instant::now();
+            let (_, parsed, errors) = crate::history::parse_history_report(text).unwrap();
+            println!(
+                "BENCH_PROFILE: parser_ms={} parsed={} errors={}",
+                started.elapsed().as_millis(),
+                parsed.len(),
+                errors.len()
+            );
+            assert_eq!(parsed.len() as i64, expected);
+            assert!(errors.is_empty());
+        }
+
+        println!("BENCH_STAGE: database startup");
+        let startup_started = Instant::now();
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect_with(
+                sqlx::sqlite::SqliteConnectOptions::new()
+                    .filename(&database_path)
+                    .create_if_missing(true)
+                    .foreign_keys(true)
+                    .journal_mode(sqlx::sqlite::SqliteJournalMode::Wal),
+            )
+            .await
+            .unwrap();
+        migrate(&pool).await.unwrap();
+        if !skip_import {
+            create_profile(&pool, "benchmark", "Synthetic benchmark")
+                .await
+                .unwrap();
+        }
+        let database_startup_ms = startup_started.elapsed().as_millis() as u64;
+
+        let import_ms = if skip_import {
+            let streams: i64 =
+                sqlx::query_scalar("SELECT COUNT(*) FROM streams WHERE profile_id='benchmark'")
+                    .fetch_one(&pool)
+                    .await
+                    .unwrap();
+            assert_eq!(streams, expected);
+            None
+        } else {
+            println!("BENCH_STAGE: importing {expected} records");
+            let import_started = Instant::now();
+            let imported = import_history_cancellable(
+                &pool,
+                "benchmark",
+                "generated-history.json",
+                &input,
+                || false,
+            )
+            .await
+            .unwrap();
+            let import_ms = import_started.elapsed().as_millis() as u64;
+            assert_eq!(imported.total, expected);
+            assert_eq!(imported.inserted, expected);
+            assert_eq!(imported.errors, 0);
+            println!("BENCH_STAGE: import complete in {import_ms} ms");
+            Some(import_ms)
+        };
+
+        println!("BENCH_STAGE: running five aggregate, search, and page samples");
+        let mut statistics_ms = Vec::new();
+        let mut aggregate_ms = Vec::new();
+        let mut search_ms = Vec::new();
+        let mut page_ms = Vec::new();
+        let mut deep_page_ms = Vec::new();
+        let mut deep_page_offset = 0;
+        for _ in 0..5 {
+            let started = Instant::now();
+            let statistics = listening_statistics(&pool, "benchmark", 30_000)
+                .await
+                .unwrap();
+            statistics_ms.push(started.elapsed().as_millis() as u64);
+            assert_eq!(statistics.total_records, expected);
+            deep_page_offset = statistics.unique_tracks.saturating_sub(100).max(0);
+
+            let started = Instant::now();
+            let analytics = advanced_analytics(
+                &pool,
+                "benchmark",
+                "2024-01-01T00:00:00Z",
+                "2025-01-01T00:00:00Z",
+            )
+            .await
+            .unwrap();
+            aggregate_ms.push(started.elapsed().as_millis() as u64);
+            assert_eq!(analytics.total_ms, statistics.total_ms);
+
+            let started = Instant::now();
+            let search =
+                search_library(&pool, "benchmark", "tracks", "Track 00001", "plays", 50, 0)
+                    .await
+                    .unwrap();
+            search_ms.push(started.elapsed().as_millis() as u64);
+            assert!(!search.is_empty());
+
+            let started = Instant::now();
+            let page = search_library(
+                &pool,
+                "benchmark",
+                "tracks",
+                "",
+                "listening",
+                100,
+                expected / 100,
+            )
+            .await
+            .unwrap();
+            page_ms.push(started.elapsed().as_millis() as u64);
+            assert_eq!(page.len(), 100);
+
+            let started = Instant::now();
+            let deep_page = search_library(
+                &pool,
+                "benchmark",
+                "tracks",
+                "",
+                "listening",
+                100,
+                deep_page_offset,
+            )
+            .await
+            .unwrap();
+            deep_page_ms.push(started.elapsed().as_millis() as u64);
+            assert_eq!(deep_page.len(), 100);
+        }
+
+        println!(
+            "PERF_JSON:{}",
+            serde_json::json!({
+                "records": expected,
+                "databaseStartupMs": database_startup_ms,
+                "importMs": import_ms,
+                "statisticsMs": statistics_ms,
+                "aggregateMs": aggregate_ms,
+                "searchMs": search_ms,
+                "pageMs": page_ms,
+                "pageOffset": expected / 100,
+                "deepPageMs": deep_page_ms,
+                "deepPageOffset": deep_page_offset,
+                "databasePath": database_path.display().to_string(),
+            })
+        );
+        pool.close().await;
     }
 
     #[tokio::test]
@@ -1188,11 +1383,13 @@ mod tests {
         let defaults = read_app_settings(&pool).await.unwrap();
         assert_eq!(defaults.theme, "dark");
         write_app_setting(&pool, "theme", "light").await.unwrap();
+        write_app_setting(&pool, "language", "ko").await.unwrap();
         write_app_setting(&pool, "close-to-tray", "true")
             .await
             .unwrap();
         let settings = read_app_settings(&pool).await.unwrap();
         assert_eq!(settings.theme, "light");
+        assert_eq!(settings.language, "ko");
         assert!(settings.close_to_tray);
         assert!(
             write_app_setting(&pool, "spotify-token", "secret")
@@ -1323,12 +1520,18 @@ mod tests {
     async fn migration_is_repeatable_and_enforces_domain_constraints() {
         let pool = memory_db().await;
         migrate(&pool).await.unwrap();
+        let version_before_repeat: i64 =
+            sqlx::query_scalar("SELECT MAX(version) FROM schema_migrations")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
         migrate(&pool).await.unwrap();
         let version: i64 = sqlx::query_scalar("SELECT MAX(version) FROM schema_migrations")
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(version, 1);
+        assert_eq!(version, version_before_repeat);
+        assert!(version >= 5);
 
         let profile = sqlx::query("INSERT INTO profiles(id,name) VALUES ('p1','Local')")
             .execute(&pool)
