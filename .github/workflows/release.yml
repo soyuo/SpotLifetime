@@ -32,8 +32,10 @@ jobs:
         shell: pwsh
         run: |
           $bundleRoot = "src-tauri/target/release/bundle"
-          $installers = @(Get-ChildItem "$bundleRoot/nsis/*.exe", "$bundleRoot/msi/*.msi" | Sort-Object FullName)
-          if ($installers.Count -eq 0) { throw "No Windows installers were produced" }
+          $installers = @(
+            Get-ChildItem "$bundleRoot/nsis/*.exe", "$bundleRoot/msi/*.msi" | Sort-Object FullName
+          )
+          if ($installers.Count -ne 2) { throw "Expected one NSIS and one MSI installer; found $($installers.Count)" }
           $checksums = foreach ($installer in $installers) {
             $hash = (Get-FileHash -LiteralPath $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
             "$hash  $($installer.Name)"
