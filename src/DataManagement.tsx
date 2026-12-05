@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { isAppLanguage, useI18n } from "./i18n";
+import { invalidateLocalData } from "./query-client";
 
 type Profile = { id: string; name: string };
 type ImportFile = { id: string; filename: string; importedAt: string; recordCount: number; errorCount: number };
@@ -75,7 +76,7 @@ export default function DataManagement({ profileId, onProfileChange }: { profile
     setBusy(true);
     try {
       await invoke("restore_local_backup", { path });
-      await client.invalidateQueries();
+      await invalidateLocalData(client);
       setMessage("Backup restored. Reload SpotLifetime to apply its saved preferences.");
     } catch (error) { setMessage(String(error)); }
     finally { setBusy(false); }
@@ -95,8 +96,7 @@ export default function DataManagement({ profileId, onProfileChange }: { profile
     setBusy(true);
     try {
       await invoke("delete_profile_import_file", { profileId, importId: file.id, filename: file.filename });
-      await client.invalidateQueries({ queryKey: ["profile-imports", profileId] });
-      await client.invalidateQueries({ queryKey: ["library"] });
+      await invalidateLocalData(client);
       setMessage("Import removed. Records still referenced by another import were retained.");
     } catch (error) { setMessage(String(error)); }
     finally { setBusy(false); }
@@ -106,7 +106,7 @@ export default function DataManagement({ profileId, onProfileChange }: { profile
     setBusy(true);
     try {
       await invoke("rename_local_profile", { profileId, name: rename });
-      await client.invalidateQueries({ queryKey: ["local-profiles"] });
+      await invalidateLocalData(client);
       setRename("");
       setMessage("Profile name updated.");
     } catch (error) { setMessage(String(error)); }
@@ -119,7 +119,7 @@ export default function DataManagement({ profileId, onProfileChange }: { profile
     setBusy(true);
     try {
       await invoke("delete_local_profile", { profileId });
-      await client.invalidateQueries({ queryKey: ["local-profiles"] });
+      await client.invalidateQueries();
       const remaining = profiles.data?.find((profile) => profile.id !== profileId);
       if (remaining) onProfileChange(remaining.id);
       setMessage("Profile and its local records deleted.");
