@@ -31,6 +31,7 @@ mod updater_signature_tests {
 }
 use std::sync::{Mutex, OnceLock};
 use tauri::{Emitter, Manager};
+use tokio::io::AsyncWriteExt;
 
 struct PlaybackSample {
     uri: String,
@@ -1051,6 +1052,126 @@ async fn export_profile_csv(
     result
 }
 
+#[tauri::command]
+async fn export_profile_configured(
+    database: tauri::State<'_, sqlx::SqlitePool>,
+    jobs: tauri::State<'_, jobs::JobManager>,
+    profile_id: String,
+    path: String,
+    format: String,
+    options: database::ExportOptions,
+    job_id: String,
+) -> Result<u64, String> {
+    if !["json", "csv"].contains(&format.as_str()) {
+        return Err("Unsupported export format".into());
+    }
+    options.validate()?;
+    let _permit = jobs.start(&job_id, "configured-export").await?;
+    let result = async {
+        let (total, listening_ms) =
+            database::export_profile_summary(&database, &profile_id, &options).await?;
+        let mut file = tokio::fs::File::create(path)
+            .await
+            .map_err(|e| e.to_string())?;
+        let fields = options.fields.clone();
+        if format == "json" {
+            file.write_all(b"{\"summary\":")
+                .await
+                .map_err(|e| e.to_string())?;
+            if options.include_summary {
+                let summary = serde_json::json!({"recordCount":total,"listeningMs":listening_ms});
+                file.write_all(
+                    serde_json::to_string(&summary)
+                        .map_err(|e| e.to_string())?
+                        .as_bytes(),
+                )
+                .await
+                .map_err(|e| e.to_string())?;
+            } else {
+                file.write_all(b"null").await.map_err(|e| e.to_string())?;
+            }
+            file.write_all(b",\"records\":[")
+                .await
+                .map_err(|e| e.to_string())?;
+        } else {
+            if options.include_summary {
+                file.write_all(
+                    format!("# recordCount,{total}\r\n# listeningMs,{listening_ms}\r\n").as_bytes(),
+                )
+                .await
+                .map_err(|e| e.to_string())?;
+            }
+            let header = fields
+                .iter()
+                .map(|x| csv_field(x))
+                .collect::<Vec<_>>()
+                .join(",")
+                + "\r\n";
+            file.write_all(header.as_bytes())
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        let mut cursor: Option<(String, i64)> = None;
+        let mut written = 0u64;
+        loop {
+            let page = database::export_profile_page(
+                &database,
+                &profile_id,
+                &options,
+                cursor.as_ref().map(|(t, id)| (t.as_str(), *id)),
+            )
+            .await?;
+            if page.is_empty() {
+                break;
+            }
+            let mut chunk = String::new();
+            for row in &page {
+                let value = database::export_record_fields(row, &fields)?;
+                if format == "json" {
+                    if written > 0 {
+                        chunk.push(',');
+                    }
+                    chunk.push_str(&serde_json::to_string(&value).map_err(|e| e.to_string())?);
+                } else {
+                    let row = fields
+                        .iter()
+                        .map(|f| {
+                            value
+                                .get(f)
+                                .map(|v| match v {
+                                    serde_json::Value::Null => String::new(),
+                                    serde_json::Value::String(s) => s.clone(),
+                                    _ => v.to_string(),
+                                })
+                                .unwrap_or_default()
+                        })
+                        .map(|x| csv_field(&x))
+                        .collect::<Vec<_>>()
+                        .join(",");
+                    chunk.push_str(&row);
+                    chunk.push_str("\r\n");
+                }
+                written += 1;
+            }
+            file.write_all(chunk.as_bytes())
+                .await
+                .map_err(|e| e.to_string())?;
+            let last = page.last().unwrap();
+            cursor = Some((last.ended_at.clone(), last.id));
+            if page.len() < 500 {
+                break;
+            }
+        }
+        if format == "json" {
+            file.write_all(b"]}").await.map_err(|e| e.to_string())?;
+        }
+        Ok(written)
+    }
+    .await;
+    jobs.finish(&job_id, &result.as_ref().map(|_| ()).map_err(Clone::clone));
+    result
+}
+
 fn format_profile_csv(records: &[database::ExportedStream]) -> String {
     let mut csv = String::from(
         "ended_at,ms_played,title,artist,album,platform,skipped,shuffle,offline,status,source\r\n",
@@ -1290,7 +1411,8 @@ pub fn run() {
             list_profile_imports,
             delete_profile_import_file,
             export_profile_history,
-            export_profile_csv
+            export_profile_csv,
+            export_profile_configured
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {

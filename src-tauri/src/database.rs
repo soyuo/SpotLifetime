@@ -213,6 +213,8 @@ pub struct ManagedImport {
 #[derive(serde::Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
 pub struct ExportedStream {
+    #[serde(skip_serializing)]
+    pub id: i64,
     pub ended_at: String,
     pub ms_played: i64,
     pub title: Option<String>,
@@ -224,6 +226,97 @@ pub struct ExportedStream {
     pub offline: Option<bool>,
     pub status: String,
     pub source: String,
+}
+
+#[derive(Clone, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ExportOptions {
+    pub start_inclusive: Option<String>,
+    pub end_exclusive: Option<String>,
+    pub media_type: String,
+    pub fields: Vec<String>,
+    pub include_summary: bool,
+}
+
+impl ExportOptions {
+    pub fn validate(&self) -> Result<(), String> {
+        const FIELDS: &[&str] = &[
+            "endedAt", "msPlayed", "title", "artist", "album", "platform", "skipped", "shuffle",
+            "offline", "status", "source",
+        ];
+        if !["ALL", "MUSIC", "PODCAST"].contains(&self.media_type.as_str()) {
+            return Err("Unsupported export media type".into());
+        }
+        if self.fields.is_empty()
+            || self
+                .fields
+                .iter()
+                .any(|field| !FIELDS.contains(&field.as_str()))
+        {
+            return Err("Choose at least one supported export field".into());
+        }
+        if let (Some(start), Some(end)) = (&self.start_inclusive, &self.end_exclusive) {
+            time::OffsetDateTime::parse(start, &time::format_description::well_known::Rfc3339)
+                .map_err(|_| "Export dates must use RFC 3339 timestamps".to_owned())?;
+            time::OffsetDateTime::parse(end, &time::format_description::well_known::Rfc3339)
+                .map_err(|_| "Export dates must use RFC 3339 timestamps".to_owned())?;
+            let parsed_start =
+                time::OffsetDateTime::parse(start, &time::format_description::well_known::Rfc3339)
+                    .map_err(|_| "Export dates must use RFC 3339 timestamps".to_owned())?;
+            let parsed_end =
+                time::OffsetDateTime::parse(end, &time::format_description::well_known::Rfc3339)
+                    .map_err(|_| "Export dates must use RFC 3339 timestamps".to_owned())?;
+            if parsed_start >= parsed_end {
+                return Err("Export start must precede its exclusive end".into());
+            }
+        }
+        for value in [&self.start_inclusive, &self.end_exclusive]
+            .into_iter()
+            .flatten()
+        {
+            time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339)
+                .map_err(|_| "Export dates must use RFC 3339 timestamps".to_owned())?;
+        }
+        Ok(())
+    }
+}
+
+pub fn export_record_fields(
+    record: &ExportedStream,
+    fields: &[String],
+) -> Result<serde_json::Value, String> {
+    let value = serde_json::to_value(record).map_err(|e| e.to_string())?;
+    let mut selected = serde_json::Map::new();
+    for field in fields {
+        let Some(value) = value.get(field) else {
+            return Err("Unsupported export field".into());
+        };
+        selected.insert(field.clone(), value.clone());
+    }
+    Ok(serde_json::Value::Object(selected))
+}
+
+pub async fn export_profile_page(
+    pool: &SqlitePool,
+    profile_id: &str,
+    options: &ExportOptions,
+    cursor: Option<(&str, i64)>,
+) -> Result<Vec<ExportedStream>, String> {
+    options.validate()?;
+    let (cursor_time, cursor_id) =
+        cursor.map_or((String::new(), 0), |(time, id)| (time.to_owned(), id));
+    sqlx::query_as("SELECT s.id,s.ended_at,s.ms_played,m.title,(SELECT group_concat(a.name, ', ') FROM media_artists ma JOIN artists a ON a.id=ma.artist_id WHERE ma.media_id=m.id ORDER BY ma.credit_order) AS artist,al.name AS album,s.platform,s.skipped,s.shuffle,s.offline,s.status,s.source FROM streams s JOIN media_items m ON m.id=s.media_id LEFT JOIN albums al ON al.id=m.album_id WHERE s.profile_id=? AND (?='ALL' OR m.media_type=?) AND (? IS NULL OR s.ended_at>=?) AND (? IS NULL OR s.ended_at<?) AND (?='' OR s.ended_at>? OR (s.ended_at=? AND s.id>?)) ORDER BY s.ended_at,s.id LIMIT 500")
+        .bind(profile_id).bind(&options.media_type).bind(&options.media_type).bind(&options.start_inclusive).bind(&options.start_inclusive).bind(&options.end_exclusive).bind(&options.end_exclusive).bind(&cursor_time).bind(&cursor_time).bind(&cursor_time).bind(cursor_id).fetch_all(pool).await.map_err(|e|e.to_string())
+}
+
+pub async fn export_profile_summary(
+    pool: &SqlitePool,
+    profile_id: &str,
+    options: &ExportOptions,
+) -> Result<(i64, i64), String> {
+    options.validate()?;
+    sqlx::query_as("SELECT COUNT(*),COALESCE(SUM(s.ms_played),0) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND (?='ALL' OR m.media_type=?) AND (? IS NULL OR s.ended_at>=?) AND (? IS NULL OR s.ended_at<?)")
+        .bind(profile_id).bind(&options.media_type).bind(&options.media_type).bind(&options.start_inclusive).bind(&options.start_inclusive).bind(&options.end_exclusive).bind(&options.end_exclusive).fetch_one(pool).await.map_err(|e|e.to_string())
 }
 
 pub async fn list_profiles(pool: &SqlitePool) -> Result<Vec<LocalProfile>, String> {
@@ -303,7 +396,7 @@ pub async fn export_profile(
     pool: &SqlitePool,
     profile_id: &str,
 ) -> Result<Vec<ExportedStream>, String> {
-    sqlx::query_as("SELECT s.ended_at,s.ms_played,m.title,(SELECT group_concat(a.name, ', ') FROM media_artists ma JOIN artists a ON a.id=ma.artist_id WHERE ma.media_id=m.id ORDER BY ma.credit_order) AS artist,al.name AS album,s.platform,s.skipped,s.shuffle,s.offline,s.status,s.source FROM streams s JOIN media_items m ON m.id=s.media_id LEFT JOIN albums al ON al.id=m.album_id WHERE s.profile_id=? ORDER BY s.ended_at,s.id")
+    sqlx::query_as("SELECT s.id,s.ended_at,s.ms_played,m.title,(SELECT group_concat(a.name, ', ') FROM media_artists ma JOIN artists a ON a.id=ma.artist_id WHERE ma.media_id=m.id ORDER BY ma.credit_order) AS artist,al.name AS album,s.platform,s.skipped,s.shuffle,s.offline,s.status,s.source FROM streams s JOIN media_items m ON m.id=s.media_id LEFT JOIN albums al ON al.id=m.album_id WHERE s.profile_id=? ORDER BY s.ended_at,s.id")
         .bind(profile_id).fetch_all(pool).await.map_err(|e| e.to_string())
 }
 
@@ -2667,6 +2760,108 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(deleted_streams, 0);
+    }
+
+    #[tokio::test]
+    async fn configured_export_filters_profile_media_and_half_open_dates() {
+        let pool = memory_db().await;
+        migrate(&pool).await.unwrap();
+        sqlx::query("INSERT INTO profiles(id,name) VALUES ('p1','One'),('p2','Two')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let music: i64 = sqlx::query_scalar("INSERT INTO media_items(identity_key,media_type,title) VALUES ('music','MUSIC','Music') RETURNING id")
+            .fetch_one(&pool).await.unwrap();
+        let podcast: i64 = sqlx::query_scalar("INSERT INTO media_items(identity_key,media_type,title) VALUES ('podcast','PODCAST','Podcast') RETURNING id")
+            .fetch_one(&pool).await.unwrap();
+        for (profile, media, ended, id) in [
+            ("p1", music, "2024-01-01T00:00:00Z", "one"),
+            ("p1", podcast, "2024-01-02T00:00:00Z", "two"),
+            ("p2", music, "2024-01-01T12:00:00Z", "other"),
+        ] {
+            sqlx::query("INSERT INTO streams(profile_id,media_id,ended_at,ms_played,source,status,fingerprint) VALUES (?,?,?,60000,'SPOTIFY_EXTENDED_EXPORT','CONFIRMED',?)")
+                .bind(profile).bind(media).bind(ended).bind(id).execute(&pool).await.unwrap();
+        }
+        let options = ExportOptions {
+            start_inclusive: Some("2024-01-01T00:00:00Z".into()),
+            end_exclusive: Some("2024-01-02T00:00:00Z".into()),
+            media_type: "MUSIC".into(),
+            fields: vec!["title".into(), "msPlayed".into()],
+            include_summary: true,
+        };
+        let rows = export_profile_page(&pool, "p1", &options, None)
+            .await
+            .unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            export_record_fields(&rows[0], &options.fields).unwrap(),
+            serde_json::json!({"title":"Music","msPlayed":60000})
+        );
+        assert_eq!(
+            export_profile_summary(&pool, "p1", &options).await.unwrap(),
+            (1, 60000)
+        );
+        assert!(
+            export_profile_page(&pool, "p1", &options, Some((&rows[0].ended_at, rows[0].id)))
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        let empty = ExportOptions {
+            start_inclusive: None,
+            end_exclusive: None,
+            media_type: "ALL".into(),
+            fields: options.fields.clone(),
+            include_summary: false,
+        };
+        assert!(
+            export_profile_page(&pool, "missing", &empty, None)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn configured_export_rejects_invalid_dates_and_fields() {
+        let mut options = ExportOptions {
+            start_inclusive: Some("tomorrow".into()),
+            end_exclusive: None,
+            media_type: "ALL".into(),
+            fields: vec!["title".into()],
+            include_summary: false,
+        };
+        assert!(options.validate().is_err());
+        options.start_inclusive = Some("2024-02-01T00:00:00Z".into());
+        options.end_exclusive = Some("2024-01-01T00:00:00Z".into());
+        assert!(options.validate().is_err());
+        options.start_inclusive = None;
+        options.fields = vec!["password".into()];
+        assert!(options.validate().is_err());
+    }
+
+    #[test]
+    fn export_field_projection_never_emits_internal_identifiers() {
+        let row = ExportedStream {
+            id: 99,
+            ended_at: "2024-01-01T00:00:00Z".into(),
+            ms_played: 120000,
+            title: Some("Title".into()),
+            artist: None,
+            album: None,
+            platform: None,
+            skipped: None,
+            shuffle: None,
+            offline: None,
+            status: "CONFIRMED".into(),
+            source: "SPOTIFY_EXTENDED_EXPORT".into(),
+        };
+        let output = export_record_fields(&row, &["title".into(), "msPlayed".into()]).unwrap();
+        assert_eq!(
+            output,
+            serde_json::json!({"title":"Title","msPlayed":120000})
+        );
+        assert!(export_record_fields(&row, &["id".into()]).is_err());
     }
 
     #[tokio::test]
