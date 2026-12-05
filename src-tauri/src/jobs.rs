@@ -26,8 +26,9 @@ struct JobRecord {
     updated_at: Instant,
 }
 
+#[derive(Clone)]
 pub struct JobManager {
-    jobs: Mutex<HashMap<String, JobRecord>>,
+    jobs: Arc<Mutex<HashMap<String, JobRecord>>>,
     permits: Arc<Semaphore>,
 }
 
@@ -95,7 +96,7 @@ mod tests {
 impl Default for JobManager {
     fn default() -> Self {
         Self {
-            jobs: Mutex::new(HashMap::new()),
+            jobs: Arc::new(Mutex::new(HashMap::new())),
             permits: Arc::new(Semaphore::new(1)),
         }
     }
