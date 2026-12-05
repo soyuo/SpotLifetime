@@ -7,3 +7,5 @@
 .library-export{border:0;border-radius:999px;background:#1ed760;color:#121212;padding:9px 16px;font-weight:700;cursor:pointer}.library-export:focus-visible{outline:2px solid #fff;outline-offset:2px}.library-export-status{margin:12px 0;color:#b3b3b3}
 
 .library-tools{flex-wrap:wrap}.library-export{flex-shrink:0}
+
+.catalog-detail-tabs{display:flex;gap:6px;border-bottom:1px solid #2a2a2a;margin:18px 0 12px}.catalog-detail-tabs button{padding:9px 12px;border:0;border-bottom:2px solid transparent;background:transparent;color:#b3b3b3;cursor:pointer}.catalog-detail-tabs button[aria-selected="true"]{color:#fff;border-bottom-color:#1ed760}.catalog-detail-tabs button:focus-visible{outline:2px solid #1ed760;outline-offset:2px}

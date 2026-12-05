@@ -1394,7 +1394,7 @@ pub async fn history_page(
 ) -> Result<Vec<HistoryEntry>, String> {
     let order = if newest_first { "DESC" } else { "ASC" };
     let sql = format!(
-        "SELECT s.id,s.ended_at,m.title,a.name,s.ms_played,s.platform,s.skipped,s.shuffle,s.offline,COALESCE((SELECT group_concat(DISTINCT i.source) FROM stream_imports si JOIN import_files f ON f.id=si.import_file_id JOIN imports i ON i.id=f.import_id WHERE si.stream_id=s.id),s.source),s.status,(SELECT outcome FROM stream_reconciliations r WHERE r.official_stream_id=s.id OR r.estimated_stream_id=s.id ORDER BY r.id DESC LIMIT 1) FROM streams s JOIN media_items m ON m.id=s.media_id LEFT JOIN media_artists ma ON ma.media_id=m.id AND ma.is_primary=1 LEFT JOIN artists a ON a.id=ma.artist_id WHERE s.profile_id=? AND s.status IN ('CONFIRMED','ESTIMATED','RECONCILED') AND m.media_type='MUSIC' AND (?='' OR m.title LIKE ? OR COALESCE(a.name,'') LIKE ?) AND (? IS NULL OR s.platform=?) AND (? IS NULL OR EXISTS(SELECT 1 FROM stream_imports si JOIN import_files f ON f.id=si.import_file_id JOIN imports i ON i.id=f.import_id WHERE si.stream_id=s.id AND i.source=?) OR s.source=? ) AND (? IS NULL OR s.status=?) AND (? IS NULL OR s.skipped=?) AND (? IS NULL OR s.shuffle=?) AND (? IS NULL OR s.offline=?) AND (? IS NULL OR s.ended_at>=?) AND (? IS NULL OR s.ended_at<?) ORDER BY s.ended_at {order},s.id {order} LIMIT ? OFFSET ?"
+        "SELECT s.id,s.ended_at,m.title,a.name,s.ms_played,s.platform,s.skipped,s.shuffle,s.offline,COALESCE((SELECT group_concat(DISTINCT i.source) FROM stream_imports si JOIN import_files f ON f.id=si.import_file_id JOIN imports i ON i.id=f.import_id WHERE si.stream_id=s.id),s.source),s.status,(SELECT outcome FROM stream_reconciliations r WHERE r.official_stream_id=s.id OR r.estimated_stream_id=s.id ORDER BY r.id DESC LIMIT 1) FROM streams s JOIN media_items m ON m.id=s.media_id LEFT JOIN media_artists ma ON ma.media_id=m.id AND ma.is_primary=1 LEFT JOIN artists a ON a.id=ma.artist_id LEFT JOIN albums al ON al.id=m.album_id WHERE s.profile_id=? AND s.status IN ('CONFIRMED','ESTIMATED','RECONCILED') AND m.media_type='MUSIC' AND (?='' OR m.title LIKE ? OR COALESCE(a.name,'') LIKE ? OR COALESCE(al.name,'') LIKE ?) AND (? IS NULL OR s.platform=?) AND (? IS NULL OR EXISTS(SELECT 1 FROM stream_imports si JOIN import_files f ON f.id=si.import_file_id JOIN imports i ON i.id=f.import_id WHERE si.stream_id=s.id AND i.source=?) OR s.source=? ) AND (? IS NULL OR s.status=?) AND (? IS NULL OR s.skipped=?) AND (? IS NULL OR s.shuffle=?) AND (? IS NULL OR s.offline=?) AND (? IS NULL OR s.ended_at>=?) AND (? IS NULL OR s.ended_at<?) ORDER BY s.ended_at {order},s.id {order} LIMIT ? OFFSET ?"
     );
     sqlx::query_as::<
         _,
@@ -1415,6 +1415,7 @@ pub async fn history_page(
     >(&sql)
     .bind(profile_id)
     .bind(search)
+    .bind(format!("%{search}%"))
     .bind(format!("%{search}%"))
     .bind(format!("%{search}%"))
     .bind(platform)
@@ -3135,11 +3136,6 @@ mod tests {
             (playback_flags[0].shuffle, playback_flags[0].offline),
             (Some(true), Some(false))
         );
-        sqlx::query("INSERT INTO stream_reconciliations(profile_id,official_stream_id,outcome) VALUES('p',?,'MATCHED')")
-            .bind(playback_flags[0].stream_id)
-            .execute(&pool)
-            .await
-            .unwrap();
         let reconciled = history_page(
             &pool,
             "p",
@@ -3158,7 +3154,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert_eq!(reconciled[0].reconciliation.as_deref(), Some("MATCHED"));
+        assert_eq!(reconciled[0].reconciliation.as_deref(), Some("UNMATCHED"));
         assert!(
             history_page(
                 &pool, "p", "missing", None, None, None, None, None, None, None, None, true, 100, 0

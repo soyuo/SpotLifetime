@@ -319,6 +319,12 @@ Object.assign(korean, {
   "CSV export completed": "CSV \ub0b4\ubcf4\ub0b4\ub97c \uc644\ub8cc\ud588\uc2b5\ub2c8\ub2e4",
   "Reconciliation": "\uc7ac\uc870\uc815",
   "No reconciliation record": "\uc7ac\uc870\uc815 \uae30\ub85d \uc5c6\uc74c",
+  "Detail sections": "\uc0c1\uc138 \uc139\uc158",
+  "Overview": "\uac1c\uc694",
+  "Activity": "\ud65c\ub3d9",
+  "Playback": "\uc7ac\uc0dd",
+  "History": "\uae30\ub85d",
+  "Open matching history from the actions below": "\uc544\ub798 \uc791\uc5c5\uc5d0\uc11c \ud574\ub2f9 \uae30\ub85d\uc744 \uc5ec\uc138\uc694",
   "Grid": "\uadf8\ub9ac\ub4dc",
   "List": "\ubaa9\ub85d",
 });
