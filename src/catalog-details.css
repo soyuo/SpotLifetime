@@ -3,3 +3,7 @@
 .shell-topbar{order:1}.catalog-period-tools{order:2}.library-content{order:3}
 
 .view-mode-tools{display:flex;gap:4px;margin-left:auto}.view-mode-tools button{border:1px solid #404040;border-radius:6px;background:#222;color:#b3b3b3;padding:7px 12px}.view-mode-tools button[aria-pressed=true]{background:#1ed760;color:#121212}.media-card{font:inherit;text-align:left;color:inherit;cursor:pointer}.media-card:focus-visible,.view-mode-tools button:focus-visible{outline:2px solid #1ed760;outline-offset:2px}.media-list{display:flex;flex-direction:column}.media-list .media-card{display:grid;grid-template-columns:48px minmax(0,1fr) auto auto;align-items:center;gap:14px;width:100%}.media-list .media-cover{width:44px;height:44px}
+
+.library-export{border:0;border-radius:999px;background:#1ed760;color:#121212;padding:9px 16px;font-weight:700;cursor:pointer}.library-export:focus-visible{outline:2px solid #fff;outline-offset:2px}.library-export-status{margin:12px 0;color:#b3b3b3}
+
+.library-tools{flex-wrap:wrap}.library-export{flex-shrink:0}
