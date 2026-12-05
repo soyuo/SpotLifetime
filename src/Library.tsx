@@ -4,6 +4,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import Replay from "./Replay";
 import Overview from "./Overview";
 import DataManagement from "./DataManagement";
+import Analytics from "./Analytics";
 import { useI18n } from "./i18n";
 
 type Kind = "overview" | "tracks" | "artists" | "albums" | "history" | "analytics" | "replay" | "settings";
@@ -12,15 +13,6 @@ function isKind(value: string): value is Kind {
   return libraryKinds.some(kind => kind === value);
 }
 type Item = { mediaId?: number; streamId?: number; title: string; plays?: number; listeningMs?: number; endedAt?: string; artist?: string | null; msPlayed?: number; platform?: string | null; skipped?: boolean | null };
-type Analytics = { totalMs: number; averageDailyMs: number; previousPeriodMs: number; skipRatePercent: number; byHour: {label:string;plays:number;listeningMs:number}[]; byWeekday: {label:string;plays:number;listeningMs:number}[]; byPlatform: {label:string;plays:number;listeningMs:number}[]; byWeekdayHour: {label:string;plays:number;listeningMs:number}[]; trackRankTrends: {title:string;currentRank:number|null;previousRank:number|null}[] };
-
-function AnalyticsPanel({ profileId }: { profileId: string }) {
-  const { t } = useI18n();
-  const year = new Date().getUTCFullYear();
-  const [period, setPeriod] = useState(year);
-  const query = useQuery({ queryKey: ["advanced-analytics", profileId, period], queryFn: () => { if (!isTauri()) throw new Error("Open SpotLifetime to view local analytics."); return invoke<Analytics>("get_advanced_analytics", { profileId, startInclusive: `${period}-01-01T00:00:00Z`, endExclusive: `${period + 1}-01-01T00:00:00Z` }); } });
-  return <section className="library-content analytics-content"><header className="library-heading"><div><h1>{t("Listening Analytics")}</h1><p>{t("Patterns and trends from your confirmed listening history")}</p></div><select aria-label="Analytics year" value={period} onChange={event => setPeriod(Number(event.target.value))}>{[year, year - 1, year - 2].map(value => <option key={value}>{value}</option>)}</select></header>{query.isPending ? <p>{t("Loading analytics…")}</p> : query.isError ? <p role="alert">{query.error.message}</p> : query.data && <><div className="analytics-cards">{[["Listening time", `${Math.round(query.data.totalMs / 3600000)} hr`], ["Daily average", `${Math.round(query.data.averageDailyMs / 60000)} min`], ["Previous period", `${Math.round(query.data.previousPeriodMs / 3600000)} hr`], ["Skipped", `${query.data.skipRatePercent}%`]].map(([label, value]) => <article className="analytics-card" key={label}><span>{label}</span><strong>{value}</strong></article>)}</div><div className="analytics-grid">{[["By hour", query.data.byHour], ["By weekday", query.data.byWeekday], ["By platform", query.data.byPlatform]].map(([label, rows]) => <article className="analytics-card" key={label as string}><h2>{label as string}</h2>{(rows as Analytics["byHour"]).map(row => <p key={row.label}>{row.label}<span>{row.plays} plays</span></p>)}</article>)}</div><article className="analytics-card"><h2>{t("Track rank changes")}</h2>{query.data.trackRankTrends.map(row => <p key={row.title}>{row.title}<span>{row.currentRank ?? "—"} / {row.previousRank ?? "—"}</span></p>)}</article></>}</section>;
-}
 function endOfSelectedDayExclusive(date: string) {
   if (!date) return null;
   const exclusive = new Date(`${date}T00:00:00Z`);
@@ -92,7 +84,7 @@ export default function Library({ openSettingsSignal = 0 }: { openSettingsSignal
       </section>
       </>}
       {kind === "overview" && <Overview profileId={profileId} />}
-      {kind === "analytics" && <AnalyticsPanel profileId={profileId} />}
+      {kind === "analytics" && <Analytics profileId={profileId} />}
       {kind === "settings" && <DataManagement profileId={profileId} onProfileChange={(id) => { setProfileId(id); localStorage.setItem("active-profile-id", id); }} />}
       {kind === "replay" && <Replay profileId={profileId} />}
     </main>
