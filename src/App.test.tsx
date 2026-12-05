@@ -42,6 +42,7 @@ describe("onboarding appearance", () => {
     expect(lightTheme.getAttribute("aria-pressed")).toBe("true");
     expect(localStorage.getItem("appearance")).toBe("light");
     expect(document.documentElement.dataset.theme).toBe("light");
+    expect(invokeMock).toHaveBeenCalledWith("set_app_setting", { key: "theme", value: "light" });
   });
 
   it("completes first-run import and reaches the library and settings", async () => {
@@ -56,6 +57,8 @@ describe("onboarding appearance", () => {
     fireEvent.click(screen.getByRole("button", { name: "Skip for now" }));
     fireEvent.click(screen.getByRole("button", { name: "Open SpotLifetime" }));
 
+    fireEvent.click(await screen.findByRole("button", { name: /History/ }));
+    expect(await screen.findByRole("heading", { name: "Listening History" })).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: /Settings/ }));
     expect(await screen.findByRole("heading", { name: "Profiles & privacy" })).toBeTruthy();
     expect(invokeMock).toHaveBeenCalledWith("import_history_file", expect.objectContaining({ profileId: "default", path: "synthetic-history.json" }));
