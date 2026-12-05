@@ -46,7 +46,7 @@ mod spotify_auth;
 
 #[cfg(test)]
 mod archive_tests {
-    use super::history_payload;
+    use super::{history_json_files, history_payload};
     use std::io::Write;
 
     #[test]
@@ -68,6 +68,91 @@ mod archive_tests {
         let payload = history_payload("history.zip", bytes.into_inner()).unwrap();
         let records: Vec<serde_json::Value> = serde_json::from_slice(&payload).unwrap();
         assert_eq!(records.len(), 2);
+    }
+
+    #[test]
+    fn folder_scan_is_recursive_sorted_and_only_includes_json_files() {
+        let root = tempfile::tempdir().unwrap();
+        let nested = root.path().join("nested");
+        std::fs::create_dir(&nested).unwrap();
+        std::fs::write(root.path().join("b.json"), "[]").unwrap();
+        std::fs::write(nested.join("a.JSON"), "[]").unwrap();
+        std::fs::write(nested.join("notes.txt"), "ignored").unwrap();
+        let files = history_json_files(root.path()).unwrap();
+        assert_eq!(files.len(), 2);
+        assert!(files[0].ends_with("a.JSON"));
+        assert!(files[1].ends_with("b.json"));
+    }
+}
+
+#[cfg(test)]
+mod folder_import_tests {
+    use super::{history_json_files, import_history_files};
+    use crate::database;
+    use sqlx::sqlite::SqlitePoolOptions;
+    use std::cell::Cell;
+
+    async fn pool() -> sqlx::SqlitePool {
+        let pool = SqlitePoolOptions::new()
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        database::migrate(&pool).await.unwrap();
+        database::create_profile(&pool, "p", "Profile")
+            .await
+            .unwrap();
+        pool
+    }
+
+    #[tokio::test]
+    async fn folder_import_continues_after_invalid_file_and_skips_duplicate_content() {
+        let root = tempfile::tempdir().unwrap();
+        let valid = include_str!("../../fixtures/spotify-history/extended-audio.json");
+        std::fs::write(root.path().join("a-invalid.json"), "not json").unwrap();
+        std::fs::write(root.path().join("b.json"), valid).unwrap();
+        std::fs::write(root.path().join("c.json"), valid).unwrap();
+        let pool = pool().await;
+        let summary = import_history_files(
+            &pool,
+            "p",
+            history_json_files(root.path()).unwrap(),
+            || false,
+            |_, _| {},
+        )
+        .await
+        .unwrap();
+        assert_eq!(summary.files, 3);
+        assert_eq!(summary.errors, 1);
+        assert_eq!(summary.skipped, 1);
+        assert_eq!(summary.inserted, 2);
+    }
+
+    #[tokio::test]
+    async fn folder_cancellation_preserves_completed_file_and_stops_before_next() {
+        let root = tempfile::tempdir().unwrap();
+        let valid = include_str!("../../fixtures/spotify-history/extended-audio.json");
+        std::fs::write(root.path().join("a.json"), valid).unwrap();
+        std::fs::write(root.path().join("b.json"), valid.replace("1000", "2000")).unwrap();
+        let pool = pool().await;
+        let cancelled = Cell::new(false);
+        let result = import_history_files(
+            &pool,
+            "p",
+            history_json_files(root.path()).unwrap(),
+            || cancelled.get(),
+            |_, phase| {
+                if phase == "completed" {
+                    cancelled.set(true);
+                }
+            },
+        )
+        .await;
+        assert!(result.unwrap_err().contains("cancelled"));
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM streams WHERE profile_id='p'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(count, 2);
     }
 }
 
@@ -139,6 +224,125 @@ async fn import_history_file(
             "Import complete",
             &format!("Added {} records from {}.", summary.inserted, file_name),
         );
+    }
+    result
+}
+
+fn history_json_files(root: &std::path::Path) -> Result<Vec<std::path::PathBuf>, String> {
+    let mut pending = vec![root.to_path_buf()];
+    let mut files = Vec::new();
+    while let Some(directory) = pending.pop() {
+        for entry in std::fs::read_dir(&directory).map_err(|e| e.to_string())? {
+            let entry = entry.map_err(|e| e.to_string())?;
+            let kind = entry.file_type().map_err(|e| e.to_string())?;
+            if kind.is_dir() {
+                pending.push(entry.path());
+            } else if kind.is_file()
+                && entry
+                    .path()
+                    .extension()
+                    .is_some_and(|ext| ext.eq_ignore_ascii_case("json"))
+            {
+                files.push(entry.path());
+            }
+        }
+    }
+    files.sort();
+    Ok(files)
+}
+
+#[derive(Debug, serde::Serialize)]
+struct FolderImportSummary {
+    files: usize,
+    inserted: i64,
+    errors: i64,
+    skipped: usize,
+}
+
+async fn import_history_files(
+    database: &sqlx::SqlitePool,
+    profile_id: &str,
+    files: Vec<std::path::PathBuf>,
+    mut is_cancelled: impl FnMut() -> bool,
+    mut on_file: impl FnMut(&str, &str),
+) -> Result<FolderImportSummary, String> {
+    let mut summary = FolderImportSummary {
+        files: files.len(),
+        inserted: 0,
+        errors: 0,
+        skipped: 0,
+    };
+    for file in files {
+        if is_cancelled() {
+            return Err("Folder import cancelled; completed files remain imported.".into());
+        }
+        let filename = file
+            .file_name()
+            .and_then(|name| name.to_str())
+            .unwrap_or("history.json")
+            .to_owned();
+        let bytes = std::fs::read(&file).map_err(|e| e.to_string())?;
+        let bytes = history_payload(&filename, bytes)?;
+        on_file(&filename, "validating");
+        match database::import_history_cancellable(
+            database,
+            profile_id,
+            &filename,
+            &bytes,
+            &mut is_cancelled,
+        )
+        .await
+        {
+            Ok(file_summary) => {
+                summary.inserted += file_summary.inserted;
+                summary.errors += file_summary.errors;
+                summary.skipped += usize::from(file_summary.skipped);
+                on_file(&filename, "completed");
+            }
+            Err(error) if error.contains("cancelled") => return Err(error),
+            Err(_) => {
+                summary.errors += 1;
+                on_file(&filename, "failed");
+            }
+        }
+    }
+    Ok(summary)
+}
+
+#[tauri::command]
+async fn import_history_folder(
+    app: tauri::AppHandle,
+    database: tauri::State<'_, sqlx::SqlitePool>,
+    profile_id: String,
+    task_id: String,
+    path: String,
+) -> Result<FolderImportSummary, String> {
+    let files = history_json_files(std::path::Path::new(&path))?;
+    if files.is_empty() {
+        return Err("The selected folder contains no JSON history files.".into());
+    }
+    let cancellation = CANCELLED_IMPORTS.get_or_init(|| Mutex::new(HashSet::new()));
+    let result = import_history_files(
+        &database,
+        &profile_id,
+        files,
+        || cancellation.lock().unwrap().contains(&task_id),
+        |filename, phase| {
+            let _ = app.emit(
+                "import-progress",
+                ImportProgress {
+                    phase,
+                    filename,
+                    total: None,
+                    inserted: None,
+                    errors: None,
+                },
+            );
+        },
+    )
+    .await;
+    if let Ok(mut ids) = cancellation.lock() {
+        ids.remove(&task_id);
     }
     result
 }
@@ -627,6 +831,78 @@ async fn export_profile_history(
     Ok(records.len() as u64)
 }
 
+#[tauri::command]
+async fn export_profile_csv(
+    database: tauri::State<'_, sqlx::SqlitePool>,
+    profile_id: String,
+    path: String,
+) -> Result<u64, String> {
+    let records = database::export_profile(&database, &profile_id).await?;
+    let mut csv = String::from(
+        "ended_at,ms_played,title,artist,album,platform,skipped,shuffle,offline,status,source\r\n",
+    );
+    for record in &records {
+        let fields = [
+            record.ended_at.clone(),
+            record.ms_played.to_string(),
+            record.title.clone().unwrap_or_default(),
+            record.artist.clone().unwrap_or_default(),
+            record.album.clone().unwrap_or_default(),
+            record.platform.clone().unwrap_or_default(),
+            record
+                .skipped
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+            record
+                .shuffle
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+            record
+                .offline
+                .map(|value| value.to_string())
+                .unwrap_or_default(),
+            record.status.clone(),
+            record.source.clone(),
+        ];
+        csv.push_str(
+            &fields
+                .iter()
+                .map(|field| csv_field(field))
+                .collect::<Vec<_>>()
+                .join(","),
+        );
+        csv.push_str("\r\n");
+    }
+    tokio::fs::write(path, csv.as_bytes())
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(records.len() as u64)
+}
+
+fn csv_field(value: &str) -> String {
+    if value.contains([',', '"', '\r', '\n']) {
+        format!("\"{}\"", value.replace('"', "\"\""))
+    } else {
+        value.to_owned()
+    }
+}
+
+#[cfg(test)]
+mod csv_tests {
+    use super::csv_field;
+
+    #[test]
+    fn csv_fields_quote_delimiters_and_double_quotes() {
+        assert_eq!(csv_field("Plain"), "Plain");
+        assert_eq!(csv_field("Artist, feat. Guest"), "\"Artist, feat. Guest\"");
+        assert_eq!(
+            csv_field("A \"quoted\" title"),
+            "\"A \"\"quoted\"\" title\""
+        );
+        assert_eq!(csv_field("line one\nline two"), "\"line one\nline two\"");
+    }
+}
+
 fn estimated_interval_ms(
     previous_uri: &str,
     previous_progress: u64,
@@ -767,6 +1043,7 @@ pub fn run() {
             desktop::get_desktop_settings,
             desktop::set_launch_on_startup,
             import_history_file,
+            import_history_folder,
             cancel_history_import,
             get_listening_statistics,
             get_top_tracks,
@@ -791,7 +1068,8 @@ pub fn run() {
             delete_local_profile,
             list_profile_imports,
             delete_profile_import_file,
-            export_profile_history
+            export_profile_history,
+            export_profile_csv
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {

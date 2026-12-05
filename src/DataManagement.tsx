@@ -58,6 +58,17 @@ export default function DataManagement({ profileId, onProfileChange }: { profile
     finally { setBusy(false); }
   }
 
+  async function saveCsvExport() {
+    const path = await save({ defaultPath: "spotlifetime-history.csv", filters: [{ name: "CSV", extensions: ["csv"] }] });
+    if (!path) return;
+    setBusy(true);
+    try {
+      const count = await invoke<number>("export_profile_csv", { profileId, path });
+      setMessage(`Exported ${count.toLocaleString()} records to CSV.`);
+    } catch (error) { setMessage(String(error)); }
+    finally { setBusy(false); }
+  }
+
   async function saveBackup() {
     const path = await save({ defaultPath: "SpotLifetime-backup.zip", filters: [{ name: "SpotLifetime backup", extensions: ["zip"] }] });
     if (!path) return;
@@ -138,7 +149,7 @@ export default function DataManagement({ profileId, onProfileChange }: { profile
       {profiles.isError && <div role="alert" className="empty-state">{String(profiles.error)} <button onClick={() => void profiles.refetch()}>{t("Retry")}</button></div>}
       {profiles.data && <>
         <div className="management-card"><h2>Active profile</h2><label>Profile<select value={profileId} onChange={(event) => onProfileChange(event.target.value)}>{profiles.data.map((profile) => <option key={profile.id} value={profile.id}>{profile.name}</option>)}</select></label><label>Rename profile<input value={rename} onChange={(event) => setRename(event.target.value)} maxLength={80}/></label><button disabled={busy || !rename.trim()} onClick={() => void changeProfileName()}>{t("Save name")}</button><button className="danger-button" disabled={busy || profiles.data.length < 2} onClick={() => void removeProfile()}>{t("Delete profile and history")}</button><div className="management-divider"/><h2>{t("Create profile")}</h2><label>{t("Profile name")}<input value={newName} onChange={(event) => setNewName(event.target.value)} maxLength={80}/></label><button disabled={busy || !newName.trim()} onClick={() => void createProfile()}>{t("Create profile")}</button></div>
-        <div className="management-card"><h2>{t("Local backup")}</h2><p>{t("Create or restore a full local backup, or export this profile’s play history as JSON.")}</p><button disabled={busy} onClick={() => void saveBackup()}>{t("Create full backup")}</button><button disabled={busy} onClick={() => void restoreBackup()}>{t("Restore backup")}</button><button disabled={busy} onClick={() => void verifyDatabase()}>{t("Check database integrity")}</button><button disabled={busy} onClick={() => void saveExport()}>{t("Export profile history")}</button></div>
+        <div className="management-card"><h2>{t("Local backup")}</h2><p>{t("Create or restore a full local backup, or export this profile’s play history as JSON or CSV.")}</p><button disabled={busy} onClick={() => void saveBackup()}>{t("Create full backup")}</button><button disabled={busy} onClick={() => void restoreBackup()}>{t("Restore backup")}</button><button disabled={busy} onClick={() => void verifyDatabase()}>{t("Check database integrity")}</button><button disabled={busy} onClick={() => void saveExport()}>{t("Export profile history")}</button><button disabled={busy} onClick={() => void saveCsvExport()}>{t("Export CSV")}</button></div>
         <div className="management-card"><h2>{t("Imported files")}</h2>{imports.isLoading && <p role="status">{t("Loading imported files…")}</p>}{imports.isError && <p role="alert">{String(imports.error)} <button onClick={() => void imports.refetch()}>{t("Retry")}</button></p>}{imports.data?.length === 0 && <p>{t("No imported files for this profile.")}</p>}{imports.data?.map((file) => <div className="managed-import" key={`${file.id}:${file.filename}`}><div><strong>{file.filename}</strong><small>{new Date(file.importedAt).toLocaleString()} · {file.recordCount.toLocaleString()} records · {file.errorCount} errors</small></div><button className="danger-button" disabled={busy} onClick={() => void removeImport(file)}>{t("Remove")}</button></div>)}</div>
       </>}
     </>}
