@@ -971,10 +971,46 @@ pub async fn search_library(
         "listening" => "listening_ms DESC, title COLLATE NOCASE ASC, id ASC",
         _ => return Err("Unsupported library sort order".to_owned()),
     };
+    if kind == "tracks" {
+        let sql = if search.is_empty() {
+            format!(
+                "WITH media_totals AS MATERIALIZED (SELECT s.media_id,COUNT(*) AS plays,COALESCE(SUM(s.ms_played),0) AS listening_ms FROM streams s WHERE s.profile_id=? AND s.status='CONFIRMED' GROUP BY s.media_id) SELECT m.id AS id,m.title AS title,media_totals.plays AS plays,media_totals.listening_ms AS listening_ms FROM media_totals JOIN media_items m ON m.id=media_totals.media_id WHERE m.media_type='MUSIC' ORDER BY {sort} LIMIT ? OFFSET ?"
+            )
+        } else {
+            format!(
+                "WITH matched_media AS MATERIALIZED (SELECT id,title FROM media_items WHERE media_type='MUSIC' AND title LIKE ?) SELECT m.id AS id,m.title AS title,COUNT(s.id) AS plays,COALESCE(SUM(s.ms_played),0) AS listening_ms FROM matched_media m CROSS JOIN streams s WHERE s.profile_id=? AND s.status='CONFIRMED' AND s.media_id=m.id GROUP BY m.id,m.title ORDER BY {sort} LIMIT ? OFFSET ?"
+            )
+        };
+        let rows = if search.is_empty() {
+            sqlx::query_as::<_, (i64, String, i64, i64)>(&sql)
+                .bind(profile_id)
+                .bind(limit.clamp(1, 100))
+                .bind(offset.max(0))
+                .fetch_all(pool)
+                .await
+        } else {
+            sqlx::query_as::<_, (i64, String, i64, i64)>(&sql)
+                .bind(format!("%{search}%"))
+                .bind(profile_id)
+                .bind(limit.clamp(1, 100))
+                .bind(offset.max(0))
+                .fetch_all(pool)
+                .await
+        };
+        return rows
+            .map(|rows| {
+                rows.into_iter()
+                    .map(|(media_id, title, plays, listening_ms)| LibraryItem {
+                        media_id,
+                        title,
+                        plays,
+                        listening_ms,
+                    })
+                    .collect()
+            })
+            .map_err(|error| error.to_string());
+    }
     let source = match kind {
-        "tracks" => {
-            "SELECT m.id id,m.title title,COUNT(s.id) plays,COALESCE(SUM(s.ms_played),0) listening_ms FROM media_items m JOIN streams s ON s.media_id=m.id WHERE m.media_type='MUSIC' AND s.profile_id=? AND s.status='CONFIRMED' AND m.title LIKE ? GROUP BY m.id,m.title"
-        }
         "artists" => {
             "SELECT a.id id,a.name title,COUNT(s.id) plays,COALESCE(SUM(s.ms_played),0) listening_ms FROM artists a JOIN media_artists ma ON ma.artist_id=a.id JOIN media_items m ON m.id=ma.media_id JOIN streams s ON s.media_id=m.id WHERE m.media_type='MUSIC' AND s.profile_id=? AND s.status='CONFIRMED' AND a.name LIKE ? GROUP BY a.id,a.name"
         }
@@ -1150,6 +1186,14 @@ async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::Error> {
             .execute(&mut *tx)
             .await?;
         sqlx::query("INSERT INTO schema_migrations(version) VALUES (5)")
+            .execute(&mut *tx)
+            .await?;
+    }
+    if version < 6 {
+        sqlx::query("CREATE INDEX streams_profile_confirmed_media_idx ON streams(profile_id,media_id,ms_played) WHERE status='CONFIRMED'")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("INSERT INTO schema_migrations(version) VALUES (6)")
             .execute(&mut *tx)
             .await?;
     }
