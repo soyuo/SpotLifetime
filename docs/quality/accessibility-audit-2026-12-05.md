@@ -26,11 +26,11 @@ The Figma references reviewed were Track Detail (`15:956`) and Data Integrity (`
 
 ## Automated accessibility follow-up — 2026-12-06
 
-Added axe-core checks to the first-run welcome and Settings screens. They found that the decorative onboarding step dots had an `aria-label` without a role. The dots now expose progress-bar semantics with minimum, maximum, and current step values. Both focused axe checks pass after that correction. The jsdom axe checks disable color-contrast because jsdom does not render CSS; the separate palette script checks the configured token combinations instead.
+Added axe-core checks to the first-run welcome, Overview, and Settings screens. They found that the decorative onboarding step dots had an `aria-label` without a role. The dots now expose progress-bar semantics with minimum, maximum, and current step values. The Overview audit also found that the static daily heatmap used grid roles without the required row hierarchy; it now exposes a labeled list, matching its non-interactive behavior. All three focused axe checks pass after these corrections. The jsdom axe checks disable color-contrast because jsdom does not render CSS; the separate palette script checks the configured token combinations instead.
 
 The light-theme accent colors were also too low-contrast for focus indicators. Light mode now uses darker accent variants; `pnpm test:accessibility-colors` checks theme text contrast, accent focus contrast, and accent-button foreground contrast for all four configured accents in dark and light mode. CI runs this check. These automated checks cover only the tested screen and semantic color combinations; they do not establish WCAG AA conformance or screen-reader compatibility across the application.
 ## Listening chart alternatives — 2026-12-06
 
-The overview yearly activity chart keeps its compact visual form and now provides an expandable semantic table with year, listening time, and play counts. The daily heatmap exposes date/minute labels for each grid cell and an expandable table with every day, listening time, and play count; this gives the color scale a non-color alternative.
+The overview yearly activity chart keeps its compact visual form and now provides an expandable semantic table with year, listening time, and play counts. The daily heatmap exposes labeled list items for each date and minute value plus an expandable table with every day, listening time, and play count; this gives the color scale a non-color alternative.
 
 The detailed analytics bars already expose labeled values as list items, and its weekday/hour heatmap exposes labeled grid cells. This change does not constitute a full screen-reader compatibility review or WCAG AA assessment.

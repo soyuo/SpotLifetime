@@ -19,6 +19,26 @@ function contrast(first, second) {
   return (values[0] + 0.05) / (values[1] + 0.05);
 }
 
+function assertToken(selector, token, value) {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const blocks = [...css.matchAll(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`, "g"))].map(match => match[1]);
+  assert.ok(blocks.length, `Missing CSS selector ${selector}`);
+  assert.ok(blocks.some(block => new RegExp(`${token}\\s*:\\s*${value.replaceAll("#", "\\#")}\\s*;`, "i").test(block)), `${selector} must define ${token}: ${value}`);
+}
+
+for (const [mode, selector] of [["dark", ":root"], ["light", ':root[data-theme="light"]']]) {
+  const palette = palettes[mode];
+  assertToken(selector, "--app-bg", palette.background);
+  assertToken(selector, "--app-surface", palette.surface);
+  assertToken(selector, "--app-text", palette.text);
+  assertToken(selector, "--app-muted", palette.muted);
+  assertToken(selector, "--app-accent", palette.accents[0]);
+  if (mode === "dark") assertToken(selector, "--app-accent-foreground", palette.foreground);
+  for (const [accent, color] of ["blue", "purple", "orange"].map((name, index) => [name, palette.accents[index + 1]])) {
+    assertToken(`${selector}[data-accent="${accent}"]`, "--app-accent", color);
+  }
+}
+
 for (const [mode, palette] of Object.entries(palettes)) {
   for (const color of [palette.text, palette.muted]) {
     assert.ok(contrast(color, palette.background) >= 4.5, `${mode}: text token ${color} fails 4.5:1 on background`);
@@ -28,7 +48,6 @@ for (const [mode, palette] of Object.entries(palettes)) {
     assert.ok(contrast(accent, palette.background) >= 3, `${mode}: accent ${accent} fails 3:1 focus contrast on background`);
     assert.ok(contrast(accent, palette.surface) >= 3, `${mode}: accent ${accent} fails 3:1 focus contrast on surface`);
     assert.ok(contrast(palette.foreground, accent) >= 4.5, `${mode}: accent foreground fails 4.5:1 on ${accent}`);
-    assert.ok(css.toLowerCase().includes(accent), `${mode}: palette color ${accent} is not defined in theme.css`);
   }
 }
 

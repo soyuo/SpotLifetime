@@ -1,4 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import axe from "axe-core";
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -33,6 +34,23 @@ describe("library workflows", () => {
     isTauriMock.mockReturnValue(true);
   });
   afterEach(cleanup);
+
+  it("has no automated axe violations on the Overview screen", async () => {
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "get_profile_integrity_summary") return Promise.resolve({ confirmedRecords: 0, estimatedRecords: 0, reconciledRecords: 0, conflictedRecords: 0, suspectedDuplicateRecords: 0, missingTitleRecords: 0, unknownMediaRecords: 0, firstListened: null, lastListened: null, databaseSizeBytes: 0, integrityResult: "ok", lastIntegrityCheck: null });
+      if (command === "get_automatic_backup_status") return Promise.resolve({ enabled: false, cadence: "daily", directory: "", lastSuccessAt: null, nextRunAt: null, lastError: null, activeJobId: null });
+      if (command === "get_desktop_settings") return Promise.resolve({ closeToTray: false, launchOnStartup: false });
+      if (command === "get_listening_statistics") return Promise.resolve({ totalMs: 0, totalRecords: 0, validStreams: 0, uniqueTracks: 0, uniqueArtists: 0, uniqueAlbums: 0 });
+      if (command === "get_overview_daily_activity") return Promise.resolve({ listeningDays: 0, days: [] });
+      if (command === "get_advanced_analytics") return Promise.resolve({ byHour: [], byWeekday: [] });
+      if (command === "get_overview_data_status") return Promise.resolve({ firstListened: null, lastListened: null, confirmedRecords: 0, estimatedRecords: 0, lastImported: null, listeningDays: 0 });
+      return Promise.resolve([]);
+    });
+    renderLibrary();
+    await screen.findByText("TOTAL LISTENING TIME");
+    const results = await axe.run(document.body, { rules: { "color-contrast": { enabled: false } } });
+    expect(results.violations.map(violation => ({ id: violation.id, html: violation.nodes.map(node => node.html), summary: violation.nodes.map(node => node.failureSummary) }))).toEqual([]);
+  });
 
   it("navigates to history and applies search and status filters to the local query", async () => {
     const user = userEvent.setup();
