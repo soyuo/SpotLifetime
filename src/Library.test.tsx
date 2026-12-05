@@ -107,6 +107,25 @@ describe("library workflows", () => {
     expect(results.violations.map(violation => ({ id: violation.id, nodes: violation.nodes.map(node => node.html) }))).toEqual([]);
   });
 
+  it("has no automated axe violations in the reconciliation preview", async () => {
+    const user = userEvent.setup();
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "get_profile_integrity_summary") return Promise.resolve({ confirmedRecords: 2, estimatedRecords: 1, reconciledRecords: 0, conflictedRecords: 0, suspectedDuplicateRecords: 0, missingTitleRecords: 0, unknownMediaRecords: 0, firstListened: null, lastListened: null, databaseSizeBytes: 0, integrityResult: "ok", lastIntegrityCheck: null });
+      if (command === "get_automatic_backup_status") return Promise.resolve({ enabled: false, cadence: "daily", directory: "", lastSuccessAt: null, nextRunAt: null, lastError: null, activeJobId: null });
+      if (command === "get_desktop_settings") return Promise.resolve({ closeToTray: false, launchOnStartup: false });
+      if (command === "get_reconciliation_review") return Promise.resolve([{ outcome: "POSSIBLE_MATCH", officialStreamId: 12, estimatedStreamId: 24, officialTitle: "Night Drive", estimatedTitle: "Night Drive", officialEndedAt: "2026-01-01T12:00:00Z", estimatedEndedAt: "2026-01-01T12:00:00Z", officialDurationMs: 180000, estimatedDurationMs: 180000, officialSource: "import", estimatedSource: "tracker" }]);
+      if (command === "preview_reconciliation") return Promise.resolve({ profileId: "default", officialStreamId: 12, estimatedStreamId: 24, outcome: "POSSIBLE_MATCH", confirmedBefore: 2, estimatedBefore: 1, reconciledBefore: 0, confirmedAfter: 3, estimatedAfter: 0, reconciledAfter: 1 });
+      if (command === "list_local_profiles" || command === "list_profile_imports" || command === "get_suspected_duplicate_clusters") return Promise.resolve([]);
+      return Promise.resolve([]);
+    });
+    renderLibrary();
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.click(await screen.findByRole("button", { name: "Preview reconciliation" }));
+    const dialog = await screen.findByRole("dialog", { name: "Confirm reconciliation" });
+    const results = await axe.run(dialog, { rules: { "color-contrast": { enabled: false } } });
+    expect(results.violations.map(violation => ({ id: violation.id, nodes: violation.nodes.map(node => node.html) }))).toEqual([]);
+  });
+
   it("opens the selected settings section from global search", async () => {
     const user = userEvent.setup();
     invokeMock.mockImplementation((command: string) => {
