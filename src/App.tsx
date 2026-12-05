@@ -5,6 +5,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import Library from "./Library";
 import { LanguageContext, translate, type AppLanguage, useI18n } from "./i18n";
 import { appearanceThemes, isAppearanceTheme, resolveTheme, type AppearanceTheme } from "./theme";
+import { readAppearance } from "./appearance";
 const bars = [28, 56, 88, 120, 72, 104, 44, 80, 36];
 
 function PrimaryButton({ children, onClick }: { children: React.ReactNode; onClick: () => void }) {
@@ -32,6 +33,26 @@ function App() {
     const savedTheme = localStorage.getItem("appearance");
     return savedTheme && isAppearanceTheme(savedTheme) ? savedTheme : "dark";
   });
+  const [appearanceOptions, setAppearanceOptions] = useState(readAppearance);
+  useLayoutEffect(() => {
+    const root = document.documentElement;
+    root.dataset.accent = appearanceOptions.accent;
+    root.dataset.density = appearanceOptions.density;
+    root.dataset.covers = appearanceOptions.albumCovers ? "visible" : "hidden";
+    root.dataset.reducedMotion = String(appearanceOptions.reducedMotion || window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    root.style.setProperty("--app-scale", String(appearanceOptions.scale / 100));
+  }, [appearanceOptions]);
+  useEffect(() => {
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const update = () => { document.documentElement.dataset.reducedMotion = String(appearanceOptions.reducedMotion || motion.matches); };
+    motion.addEventListener("change", update);
+    return () => motion.removeEventListener("change", update);
+  }, [appearanceOptions.reducedMotion]);
+  const changeAppearanceOptions = (next: typeof appearanceOptions) => {
+    setAppearanceOptions(next);
+    localStorage.setItem("appearance-options", JSON.stringify(next));
+    if (isTauri()) void invoke("set_app_setting", { key: "appearance-options", value: JSON.stringify(next) }).catch(error => setStatus(String(error)));
+  };
   const [timeFormat, setTimeFormat] = useState(() => localStorage.getItem("time-format") ?? "24h");
   const [timeUnit, setTimeUnit] = useState(() => localStorage.getItem("listening-unit") ?? "hours");
   const [importResult, setImportResult] = useState<{ inserted: number; errors: number } | null>(null);
@@ -53,7 +74,7 @@ function App() {
   }, [theme]);
   useEffect(() => {
     if (!isTauri()) return;
-    void invoke<{ theme: string; timeFormat: string; listeningUnit: string; language: string; spotifyClientId: string; spotifyLiveTracking: boolean }>("get_app_settings").then(settings => {
+    void invoke<{ theme: string; timeFormat: string; listeningUnit: string; language: string; spotifyClientId: string; spotifyLiveTracking: boolean; appearanceOptions: string }>("get_app_settings").then(settings => {
       if (isAppearanceTheme(settings.theme)) setTheme(settings.theme);
       setTimeFormat(settings.timeFormat);
       setTimeUnit(settings.listeningUnit);
@@ -63,6 +84,12 @@ function App() {
       setLanguage(savedLanguage);
       localStorage.setItem("language", savedLanguage);
       localStorage.setItem("appearance", settings.theme);
+      localStorage.setItem("appearance-options", settings.appearanceOptions);
+      setAppearanceOptions(readAppearance());
+      const savedAppearance = localStorage.getItem("appearance-options");
+      if (savedAppearance) {
+        try { const parsed: unknown = JSON.parse(savedAppearance); if (typeof parsed === "object" && parsed !== null) { localStorage.setItem("appearance-options", savedAppearance); setAppearanceOptions(readAppearance()); } } catch { /* keep safe defaults */ }
+      }
       localStorage.setItem("time-format", settings.timeFormat);
       localStorage.setItem("listening-unit", settings.listeningUnit);
       localStorage.setItem("spotify-client-id", settings.spotifyClientId);
@@ -225,7 +252,7 @@ function App() {
 
   const trackerState = !trackingEnabled ? "DISABLED" : /rate limited/i.test(status) ? "RATE_LIMITED" : /reconnect|not connected/i.test(status) ? "DISCONNECTED" : /network|failed to fetch|timed out/i.test(status) ? "OFFLINE" : spotifyPlayback?.state ?? "IDLE";
 
-  if (showLibrary) return <LanguageContext.Provider value={languageContext}><Library openSettingsSignal={openSettingsSignal} theme={theme} onThemeChange={(next) => { setTheme(next); persistSetting("theme", next); }} /></LanguageContext.Provider>;
+  if (showLibrary) return <LanguageContext.Provider value={languageContext}><Library openSettingsSignal={openSettingsSignal} theme={theme} appearanceOptions={appearanceOptions} onAppearanceChange={changeAppearanceOptions} onThemeChange={(next) => { setTheme(next); persistSetting("theme", next); }} /></LanguageContext.Provider>;
 
   return (
     <LanguageContext.Provider value={languageContext}>

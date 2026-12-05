@@ -16,6 +16,15 @@
   color: var(--app-text);
 }
 
+:root[data-accent="blue"] { --app-accent: #3988ff; --app-accent-foreground: #071c38; }
+:root[data-accent="purple"] { --app-accent: #a879ff; --app-accent-foreground: #211038; }
+:root[data-accent="orange"] { --app-accent: #ff9f43; --app-accent-foreground: #321b05; }
+:root[data-density="compact"] .tracks-table td { height: 40px; }
+:root[data-density="compact"] .tracks-table th { height: 34px; }
+:root[data-covers="hidden"] .media-cover, :root[data-covers="hidden"] .overview-cover { display: none; }
+:root { zoom: var(--app-scale, 1); }
+:root[data-reduced-motion="true"] *, :root[data-reduced-motion="true"] *::before, :root[data-reduced-motion="true"] *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: .01ms !important; }
+
 :root[data-theme="light"] {
   --app-bg: #f5f6f7;
   --app-surface: #fff;
