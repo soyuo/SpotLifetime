@@ -737,7 +737,26 @@ pub fn run() {
             let library_index_pool = database.clone();
             app.manage(database);
             tauri::async_runtime::spawn(async move {
-                let _ = database::ensure_library_index(&library_index_pool).await;
+                if let Err(error) = database::ensure_library_index(&library_index_pool).await {
+                    eprintln!("Failed to build library index: {error}");
+                }
+                let profile_ids = match sqlx::query_scalar::<_, String>("SELECT id FROM profiles")
+                    .fetch_all(&library_index_pool)
+                    .await
+                {
+                    Ok(profile_ids) => profile_ids,
+                    Err(error) => {
+                        eprintln!("Failed to load profiles for analytics rollups: {error}");
+                        return;
+                    }
+                };
+                for profile_id in profile_ids {
+                    if let Err(error) =
+                        database::ensure_analytics_rollups(&library_index_pool, &profile_id).await
+                    {
+                        eprintln!("Failed to build analytics rollups: {error}");
+                    }
+                }
             });
             app.manage(managed_database_path);
             Ok(())

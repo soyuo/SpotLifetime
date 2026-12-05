@@ -192,7 +192,7 @@ pub fn restore(database_path: &Path, bytes: &[u8]) -> Result<String, String> {
             )
         })
         .map_err(|e| e.to_string())?;
-    if !(2..=6).contains(&version) {
+    if !(2..=7).contains(&version) {
         return Err("Backup database schema is not supported by this app".into());
     }
     let _: crate::database::AppSettings =
@@ -224,6 +224,13 @@ pub fn restore(database_path: &Path, bytes: &[u8]) -> Result<String, String> {
             |row| row.get(0),
         )
         .map_err(|e| e.to_string())?;
+    let has_analytics_rollups: bool = connection
+        .query_row(
+            "SELECT COUNT(*)=4 FROM restored.sqlite_master WHERE type='table' AND name IN ('analytics_rollup_state','analytics_month_media','analytics_month_patterns','profile_media_stats')",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(|e| e.to_string())?;
     if has_live_sessions && version < 5 {
         connection
             .execute_batch(
@@ -249,6 +256,10 @@ pub fn restore(database_path: &Path, bytes: &[u8]) -> Result<String, String> {
         "app_settings",
         "live_sessions",
         "stream_reconciliations",
+        "analytics_rollup_state",
+        "analytics_month_media",
+        "analytics_month_patterns",
+        "profile_media_stats",
     ];
     for table in tables.iter().rev() {
         transaction
@@ -258,6 +269,13 @@ pub fn restore(database_path: &Path, bytes: &[u8]) -> Result<String, String> {
     for table in tables {
         if (table == "live_sessions" && !has_live_sessions)
             || (table == "stream_reconciliations" && !has_reconciliations)
+            || (matches!(
+                table,
+                "analytics_rollup_state"
+                    | "analytics_month_media"
+                    | "analytics_month_patterns"
+                    | "profile_media_stats"
+            ) && !has_analytics_rollups)
         {
             continue;
         }
@@ -280,7 +298,7 @@ pub fn restore(database_path: &Path, bytes: &[u8]) -> Result<String, String> {
     }
     transaction
         .execute(
-            "INSERT OR IGNORE INTO schema_migrations(version) VALUES (5)",
+            "INSERT OR IGNORE INTO schema_migrations(version) VALUES (7)",
             [],
         )
         .map_err(|e| e.to_string())?;
@@ -304,6 +322,18 @@ mod tests {
             .execute(&pool)
             .await
             .unwrap();
+        let media_id: i64 = sqlx::query_scalar("INSERT INTO media_items(identity_key,media_type,title) VALUES('backup-track','MUSIC','Backup track') RETURNING id")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO streams(profile_id,media_id,ended_at,ms_played,source,status,fingerprint) VALUES('backup-test',?,'2024-02-01T00:00:00Z',60000,'SPOTIFY_EXTENDED_EXPORT','CONFIRMED','backup-stream')")
+            .bind(media_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        crate::database::ensure_analytics_rollups(&pool, "backup-test")
+            .await
+            .unwrap();
         crate::database::write_app_setting(&pool, "theme", "light")
             .await
             .unwrap();
@@ -323,10 +353,6 @@ mod tests {
             serde_json::to_string(&crate::database::read_app_settings(&pool).await.unwrap())
                 .unwrap();
         let archive = create(&path, &settings).unwrap();
-        sqlx::query("DELETE FROM profiles WHERE id='backup-test'")
-            .execute(&pool)
-            .await
-            .unwrap();
         let restored_settings = restore(&path, &archive).unwrap();
         assert!(
             sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM profiles WHERE id='backup-test'")
@@ -363,6 +389,13 @@ mod tests {
                 .unwrap()
                 .theme,
             "light"
+        );
+        assert_eq!(
+            crate::database::listening_statistics(&pool, "backup-test", 30_000)
+                .await
+                .unwrap()
+                .total_ms,
+            60_000
         );
         let mut tampered = archive.clone();
         tampered.truncate(tampered.len() / 2);
