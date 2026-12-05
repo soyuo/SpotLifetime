@@ -1,4 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import App from "./App";
@@ -29,12 +30,14 @@ describe("onboarding appearance", () => {
   });
   afterEach(cleanup);
 
-  it("starts at welcome, opens appearance, and persists the selected light theme", () => {
+  it("starts at welcome, opens appearance, and persists the selected light theme by keyboard", async () => {
+    const user = userEvent.setup();
     render(<App />);
     fireEvent.click(screen.getByRole("button", { name: "Get Started" }));
 
     const lightTheme = screen.getByRole("button", { name: /Light/ });
-    fireEvent.click(lightTheme);
+    lightTheme.focus();
+    await user.keyboard(" ");
 
     expect(lightTheme.getAttribute("aria-pressed")).toBe("true");
     expect(localStorage.getItem("appearance")).toBe("light");
