@@ -666,6 +666,91 @@ pub struct ListeningStatistics {
 
 #[derive(Debug, serde::Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
+pub struct OverviewDataStatus {
+    pub first_listened: Option<String>,
+    pub last_listened: Option<String>,
+    pub confirmed_records: i64,
+    pub estimated_records: i64,
+    pub last_imported: Option<String>,
+    pub listening_days: i64,
+}
+
+#[derive(Debug, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct OverviewDailyActivity {
+    pub listening_days: i64,
+    pub days: Vec<PeriodTotal>,
+}
+
+pub async fn overview_data_status(
+    pool: &SqlitePool,
+    profile_id: &str,
+) -> Result<OverviewDataStatus, String> {
+    ensure_analytics_rollups(pool, profile_id).await?;
+    let row = sqlx::query_as::<_, (Option<String>, Option<String>, i64, i64, Option<String>)>(
+        "SELECT MIN(first_day),MAX(last_day),COALESCE(SUM(confirmed_records),0),COALESCE(SUM(estimated_records),0),(SELECT MAX(COALESCE(i.completed_at,i.started_at)) FROM imports i WHERE i.profile_id=?) FROM (SELECT MIN(day) AS first_day,MAX(day) AS last_day,SUM(plays) AS confirmed_records,0 AS estimated_records FROM analytics_day_totals WHERE profile_id=? UNION ALL SELECT MIN(s.ended_at),MAX(s.ended_at),0,COUNT(*) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status='ESTIMATED' AND m.media_type='MUSIC')",
+    )
+    .bind(profile_id)
+    .bind(profile_id)
+    .bind(profile_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|error| error.to_string())?;
+    let listening_days = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM analytics_day_totals WHERE profile_id=?",
+    )
+    .bind(profile_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|error| error.to_string())?;
+    Ok(OverviewDataStatus {
+        first_listened: row.0,
+        last_listened: row.1,
+        confirmed_records: row.2,
+        estimated_records: row.3,
+        last_imported: row.4,
+        listening_days,
+    })
+}
+
+pub async fn overview_daily_activity(
+    pool: &SqlitePool,
+    profile_id: &str,
+    start_inclusive: &str,
+    end_exclusive: &str,
+) -> Result<OverviewDailyActivity, String> {
+    ensure_analytics_rollups(pool, profile_id).await?;
+    let days = sqlx::query_as::<_, (String, i64, i64)>(
+        "SELECT day,plays,listening_ms FROM analytics_day_totals WHERE profile_id=? AND day>=substr(?,1,10) AND day<substr(?,1,10) ORDER BY day",
+    )
+    .bind(profile_id)
+    .bind(start_inclusive)
+    .bind(end_exclusive)
+    .fetch_all(pool)
+    .await
+    .map_err(|error| error.to_string())?
+    .into_iter()
+    .map(|(period, plays, listening_ms)| PeriodTotal {
+        period,
+        plays,
+        listening_ms,
+    })
+    .collect();
+    let listening_days = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM analytics_day_totals WHERE profile_id=?",
+    )
+    .bind(profile_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|error| error.to_string())?;
+    Ok(OverviewDailyActivity {
+        listening_days,
+        days,
+    })
+}
+
+#[derive(Debug, serde::Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
 pub struct RankedMedia {
     pub media_id: i64,
     pub title: String,
@@ -1381,6 +1466,11 @@ async fn refresh_analytics_rollups_tx(
         .execute(&mut **tx)
         .await
         .map_err(|error| error.to_string())?;
+    sqlx::query("DELETE FROM analytics_day_totals WHERE profile_id=?")
+        .bind(profile_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(|error| error.to_string())?;
     sqlx::query("INSERT INTO analytics_month_media(profile_id,month,media_id,plays,listening_ms) SELECT s.profile_id,substr(s.ended_at,1,7),s.media_id,COUNT(*),COALESCE(SUM(s.ms_played),0) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status='CONFIRMED' AND m.media_type='MUSIC' GROUP BY s.profile_id,substr(s.ended_at,1,7),s.media_id")
         .bind(profile_id)
         .execute(&mut **tx)
@@ -1392,6 +1482,11 @@ async fn refresh_analytics_rollups_tx(
         .await
         .map_err(|error| error.to_string())?;
     sqlx::query("INSERT INTO profile_media_stats(profile_id,media_id,plays,listening_ms,valid_30s) SELECT s.profile_id,s.media_id,COUNT(*),COALESCE(SUM(s.ms_played),0),SUM(CASE WHEN s.ms_played>=30000 THEN 1 ELSE 0 END) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status='CONFIRMED' AND m.media_type='MUSIC' GROUP BY s.profile_id,s.media_id")
+        .bind(profile_id)
+        .execute(&mut **tx)
+        .await
+        .map_err(|error| error.to_string())?;
+    sqlx::query("INSERT INTO analytics_day_totals(profile_id,day,plays,listening_ms) SELECT s.profile_id,substr(s.ended_at,1,10),COUNT(*),COALESCE(SUM(s.ms_played),0) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status='CONFIRMED' AND m.media_type='MUSIC' GROUP BY s.profile_id,substr(s.ended_at,1,10)")
         .bind(profile_id)
         .execute(&mut **tx)
         .await
@@ -1532,6 +1627,16 @@ pub async fn top_artists(
     end: &str,
     limit: i64,
 ) -> Result<Vec<RankedMedia>, String> {
+    if start <= "1900-01-01" && end >= "9999-01-01" {
+        ensure_analytics_rollups(pool, profile_id).await?;
+        return sqlx::query_as::<_, (i64, String, i64, i64)>("SELECT a.id,a.name,SUM(stats.plays),SUM(stats.listening_ms) FROM profile_media_stats stats JOIN media_artists ma ON ma.media_id=stats.media_id JOIN artists a ON a.id=ma.artist_id WHERE stats.profile_id=? GROUP BY a.id,a.name ORDER BY SUM(stats.listening_ms) DESC,SUM(stats.plays) DESC,a.name COLLATE NOCASE,a.id LIMIT ?")
+            .bind(profile_id)
+            .bind(limit.max(0))
+            .fetch_all(pool)
+            .await
+            .map(|rows| rows.into_iter().map(|(media_id,title,plays,listening_ms)| RankedMedia{media_id,title,plays,listening_ms}).collect())
+            .map_err(|error| error.to_string());
+    }
     sqlx::query_as::<_, (i64,String,i64,i64)>("SELECT a.id,a.name,COUNT(*),SUM(s.ms_played) FROM streams s JOIN media_items m ON m.id=s.media_id JOIN media_artists ma ON ma.media_id=m.id JOIN artists a ON a.id=ma.artist_id WHERE s.profile_id=? AND s.status='CONFIRMED' AND m.media_type='MUSIC' AND s.ended_at>=? AND s.ended_at<? GROUP BY a.id,a.name ORDER BY SUM(s.ms_played) DESC,COUNT(*) DESC,a.name COLLATE NOCASE,a.id LIMIT ?")
         .bind(profile_id).bind(start).bind(end).bind(limit.max(0)).fetch_all(pool).await.map(|rows| rows.into_iter().map(|(media_id,title,plays,listening_ms)| RankedMedia{media_id,title,plays,listening_ms}).collect()).map_err(|e|e.to_string())
 }
@@ -1543,6 +1648,16 @@ pub async fn top_albums(
     end: &str,
     limit: i64,
 ) -> Result<Vec<RankedMedia>, String> {
+    if start <= "1900-01-01" && end >= "9999-01-01" {
+        ensure_analytics_rollups(pool, profile_id).await?;
+        return sqlx::query_as::<_, (i64, String, i64, i64)>("SELECT a.id,a.name,SUM(stats.plays),SUM(stats.listening_ms) FROM profile_media_stats stats JOIN media_items m ON m.id=stats.media_id JOIN albums a ON a.id=m.album_id WHERE stats.profile_id=? GROUP BY a.id,a.name ORDER BY SUM(stats.listening_ms) DESC,SUM(stats.plays) DESC,a.name COLLATE NOCASE,a.id LIMIT ?")
+            .bind(profile_id)
+            .bind(limit.max(0))
+            .fetch_all(pool)
+            .await
+            .map(|rows| rows.into_iter().map(|(media_id,title,plays,listening_ms)| RankedMedia{media_id,title,plays,listening_ms}).collect())
+            .map_err(|error| error.to_string());
+    }
     sqlx::query_as::<_, (i64,String,i64,i64)>("SELECT a.id,a.name,COUNT(*),SUM(s.ms_played) FROM streams s JOIN media_items m ON m.id=s.media_id JOIN albums a ON a.id=m.album_id WHERE s.profile_id=? AND s.status='CONFIRMED' AND m.media_type='MUSIC' AND s.ended_at>=? AND s.ended_at<? GROUP BY a.id,a.name ORDER BY SUM(s.ms_played) DESC,COUNT(*) DESC,a.name COLLATE NOCASE,a.id LIMIT ?")
         .bind(profile_id).bind(start).bind(end).bind(limit.max(0)).fetch_all(pool).await.map(|rows| rows.into_iter().map(|(media_id,title,plays,listening_ms)| RankedMedia{media_id,title,plays,listening_ms}).collect()).map_err(|e|e.to_string())
 }
@@ -1665,6 +1780,14 @@ pub async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::Error> {
             .execute(&mut *tx)
             .await?;
         sqlx::query("INSERT INTO schema_migrations(version) VALUES (7)")
+            .execute(&mut *tx)
+            .await?;
+    }
+    if version < 8 {
+        sqlx::query("CREATE TABLE analytics_day_totals (profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, day TEXT NOT NULL, plays INTEGER NOT NULL, listening_ms INTEGER NOT NULL, PRIMARY KEY(profile_id,day))")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("INSERT INTO schema_migrations(version) VALUES (8)")
             .execute(&mut *tx)
             .await?;
     }
@@ -2104,7 +2227,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(version, version_before_repeat);
-        assert!(version >= 7);
+        assert!(version >= 8);
 
         let profile = sqlx::query("INSERT INTO profiles(id,name) VALUES ('p1','Local')")
             .execute(&pool)
@@ -2135,7 +2258,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(index_count, 1);
-        assert_eq!(version, 7);
+        assert_eq!(version, 8);
     }
 
     #[tokio::test]
@@ -2275,6 +2398,89 @@ mod tests {
             .unwrap();
         assert_eq!(status, "RECONCILED");
         assert_eq!(outcome, "MATCHED");
+    }
+
+    #[tokio::test]
+    async fn overview_status_scopes_dates_counts_and_latest_import_to_profile() {
+        let pool = memory_db().await;
+        migrate(&pool).await.unwrap();
+        sqlx::query("INSERT INTO profiles(id,name) VALUES('p','Primary'),('other','Other')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let confirmed = r#"[{"ts":"2024-01-02T03:04:00Z","ms_played":120000,"master_metadata_track_name":"Confirmed","master_metadata_album_artist_name":"Artist","spotify_track_uri":"spotify:track:confirmed"}]"#;
+        import_history(&pool, "p", "history.json", confirmed.as_bytes())
+            .await
+            .unwrap();
+        record_live_estimate(
+            &pool,
+            "p",
+            "spotify:track:estimated",
+            "Estimated",
+            "2024-01-03T03:04:00Z",
+            "2024-01-03T03:02:00Z",
+            120_000,
+        )
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO imports(id,profile_id,source,started_at,completed_at,status) VALUES('manual','p','SPOTIFY_EXTENDED_EXPORT','2099-02-01T00:00:00Z','2099-02-01T00:00:00Z','COMPLETED')")
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let status = overview_data_status(&pool, "p").await.unwrap();
+        assert_eq!(status.first_listened.as_deref(), Some("2024-01-02"));
+        assert_eq!(
+            status.last_listened.as_deref(),
+            Some("2024-01-03T03:04:00Z")
+        );
+        assert_eq!((status.confirmed_records, status.estimated_records), (1, 1));
+        assert_eq!(status.listening_days, 1);
+        assert_eq!(
+            status.last_imported.as_deref(),
+            Some("2099-02-01T00:00:00Z")
+        );
+
+        let empty = overview_data_status(&pool, "other").await.unwrap();
+        assert_eq!((empty.confirmed_records, empty.estimated_records), (0, 0));
+        assert_eq!(empty.first_listened, None);
+        assert_eq!(empty.last_imported, None);
+        assert_eq!(empty.listening_days, 0);
+
+        let activity =
+            overview_daily_activity(&pool, "p", "2024-01-01T00:00:00Z", "2024-01-04T00:00:00Z")
+                .await
+                .unwrap();
+        assert_eq!(activity.listening_days, 1);
+        assert_eq!(activity.days.len(), 1);
+        assert_eq!(activity.days[0].period, "2024-01-02");
+        assert_eq!(
+            (activity.days[0].plays, activity.days[0].listening_ms),
+            (1, 120_000)
+        );
+        let later = r#"[{"ts":"2024-01-04T03:04:00Z","ms_played":180000,"master_metadata_track_name":"Later","master_metadata_album_artist_name":"Artist","spotify_track_uri":"spotify:track:later"}]"#;
+        import_history(&pool, "p", "later.json", later.as_bytes())
+            .await
+            .unwrap();
+        let refreshed =
+            overview_daily_activity(&pool, "p", "2024-01-01T00:00:00Z", "2024-01-05T00:00:00Z")
+                .await
+                .unwrap();
+        assert_eq!(refreshed.listening_days, 2);
+        assert_eq!(refreshed.days.len(), 2);
+        assert_eq!(refreshed.days[1].period, "2024-01-04");
+        assert_eq!(refreshed.days[1].listening_ms, 180_000);
+        let all_time_artists = top_artists(
+            &pool,
+            "p",
+            "0001-01-01T00:00:00Z",
+            "9999-12-31T23:59:59Z",
+            5,
+        )
+        .await
+        .unwrap();
+        assert_eq!(all_time_artists.len(), 1);
+        assert_eq!(all_time_artists[0].title, "Artist");
     }
 
     #[tokio::test]
