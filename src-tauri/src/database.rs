@@ -373,8 +373,12 @@ pub async fn import_history_cancellable(
     use crate::history::{HistorySchema, parse_history_report};
     use sha2::{Digest, Sha256};
     let content = std::str::from_utf8(bytes).map_err(|_| "File is not UTF-8".to_owned())?;
+    let content = content.to_owned();
     let (schema, records, row_errors) =
-        parse_history_report(content).map_err(|e| format!("Invalid history JSON: {e:?}"))?;
+        tokio::task::spawn_blocking(move || parse_history_report(&content))
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("Invalid history JSON: {e:?}"))?;
     let hash = format!("{:x}", Sha256::digest(bytes));
     let source = match schema {
         HistorySchema::Extended => "SPOTIFY_EXTENDED_EXPORT",

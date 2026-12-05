@@ -1,10 +1,8 @@
 mod backup;
 mod desktop;
 mod history;
-use std::{
-    collections::HashSet,
-    sync::{Mutex, OnceLock},
-};
+mod jobs;
+use std::sync::{Mutex, OnceLock};
 use tauri::{Emitter, Manager};
 
 struct PlaybackSample {
@@ -156,8 +154,6 @@ mod folder_import_tests {
     }
 }
 
-static CANCELLED_IMPORTS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
-
 #[tauri::command]
 fn desktop_runtime() -> RuntimeInfo {
     RuntimeInfo {
@@ -176,6 +172,7 @@ fn quit_app(app: tauri::AppHandle) {
 async fn import_history_file(
     app: tauri::AppHandle,
     database: tauri::State<'_, sqlx::SqlitePool>,
+    jobs: tauri::State<'_, jobs::JobManager>,
     profile_id: String,
     task_id: String,
     path: String,
@@ -185,7 +182,11 @@ async fn import_history_file(
         .and_then(|v| v.to_str())
         .unwrap_or("history.json")
         .to_owned();
-    let bytes = history_payload(&path, std::fs::read(&path).map_err(|e| e.to_string())?)?;
+    let raw = tokio::fs::read(&path).await.map_err(|e| e.to_string())?;
+    let archive_path = path.clone();
+    let bytes = tokio::task::spawn_blocking(move || history_payload(&archive_path, raw))
+        .await
+        .map_err(|e| e.to_string())??;
     let _ = app.emit(
         "import-progress",
         ImportProgress {
@@ -196,13 +197,14 @@ async fn import_history_file(
             errors: None,
         },
     );
-    let cancelled = CANCELLED_IMPORTS.get_or_init(|| Mutex::new(HashSet::new()));
+    let _permit = jobs.start(&task_id, "history-import").await?;
     let result =
         database::import_history_cancellable(&database, &profile_id, &file_name, &bytes, || {
-            cancelled.lock().unwrap().contains(&task_id)
+            jobs.is_cancelled(&task_id)
         })
         .await;
-    cancelled.lock().unwrap().remove(&task_id);
+    jobs.progress(&task_id, 1, Some(1), Some("Import finished".into()));
+    jobs.finish(&task_id, &result.as_ref().map(|_| ()).map_err(Clone::clone));
     let phase = if result.is_ok() {
         "completed"
     } else {
@@ -281,8 +283,11 @@ async fn import_history_files(
             .and_then(|name| name.to_str())
             .unwrap_or("history.json")
             .to_owned();
-        let bytes = std::fs::read(&file).map_err(|e| e.to_string())?;
-        let bytes = history_payload(&filename, bytes)?;
+        let raw = tokio::fs::read(&file).await.map_err(|e| e.to_string())?;
+        let archive_path = filename.clone();
+        let bytes = tokio::task::spawn_blocking(move || history_payload(&archive_path, raw))
+            .await
+            .map_err(|e| e.to_string())??;
         on_file(&filename, "validating");
         match database::import_history_cancellable(
             database,
@@ -313,21 +318,36 @@ async fn import_history_files(
 async fn import_history_folder(
     app: tauri::AppHandle,
     database: tauri::State<'_, sqlx::SqlitePool>,
+    jobs: tauri::State<'_, jobs::JobManager>,
     profile_id: String,
     task_id: String,
     path: String,
 ) -> Result<FolderImportSummary, String> {
-    let files = history_json_files(std::path::Path::new(&path))?;
+    let root = std::path::PathBuf::from(&path);
+    let files = tokio::task::spawn_blocking(move || history_json_files(&root))
+        .await
+        .map_err(|e| e.to_string())??;
     if files.is_empty() {
         return Err("The selected folder contains no JSON history files.".into());
     }
-    let cancellation = CANCELLED_IMPORTS.get_or_init(|| Mutex::new(HashSet::new()));
+    let _permit = jobs.start(&task_id, "history-folder-import").await?;
+    let total_files = files.len() as u64;
+    let mut completed_files = 0;
     let result = import_history_files(
         &database,
         &profile_id,
         files,
-        || cancellation.lock().unwrap().contains(&task_id),
+        || jobs.is_cancelled(&task_id),
         |filename, phase| {
+            if phase == "completed" || phase == "failed" {
+                completed_files += 1;
+            }
+            jobs.progress(
+                &task_id,
+                completed_files,
+                Some(total_files),
+                Some(format!("{phase}: {filename}")),
+            );
             let _ = app.emit(
                 "import-progress",
                 ImportProgress {
@@ -341,9 +361,7 @@ async fn import_history_folder(
         },
     )
     .await;
-    if let Ok(mut ids) = cancellation.lock() {
-        ids.remove(&task_id);
-    }
+    jobs.finish(&task_id, &result.as_ref().map(|_| ()).map_err(Clone::clone));
     result
 }
 
@@ -498,12 +516,19 @@ async fn get_history_page(
 }
 
 #[tauri::command]
-fn cancel_history_import(task_id: String) {
-    CANCELLED_IMPORTS
-        .get_or_init(|| Mutex::new(HashSet::new()))
-        .lock()
-        .unwrap()
-        .insert(task_id);
+fn cancel_history_import(
+    task_id: String,
+    jobs: tauri::State<'_, jobs::JobManager>,
+) -> Result<bool, String> {
+    jobs.cancel(&task_id)
+}
+
+#[tauri::command]
+fn get_background_job(
+    job_id: String,
+    jobs: tauri::State<'_, jobs::JobManager>,
+) -> Result<Option<jobs::JobSnapshot>, String> {
+    jobs.get(&job_id)
 }
 
 #[tauri::command]
@@ -703,14 +728,24 @@ async fn create_local_backup(
     path: String,
     database: tauri::State<'_, sqlx::SqlitePool>,
     database_path: tauri::State<'_, std::path::PathBuf>,
+    jobs: tauri::State<'_, jobs::JobManager>,
+    job_id: String,
 ) -> Result<(), String> {
-    let settings = database::read_app_settings(&database).await?;
-    let settings = serde_json::to_string(&settings).map_err(|e| e.to_string())?;
-    let source = database_path.inner().clone();
-    let archive = tokio::task::spawn_blocking(move || backup::create(&source, &settings))
-        .await
-        .map_err(|e| e.to_string())??;
-    std::fs::write(path, archive).map_err(|e| e.to_string())
+    let _permit = jobs.start(&job_id, "backup-create").await?;
+    let result = async {
+        let settings = database::read_app_settings(&database).await?;
+        let settings = serde_json::to_string(&settings).map_err(|e| e.to_string())?;
+        let source = database_path.inner().clone();
+        let archive = tokio::task::spawn_blocking(move || backup::create(&source, &settings))
+            .await
+            .map_err(|e| e.to_string())??;
+        tokio::fs::write(path, archive)
+            .await
+            .map_err(|e| e.to_string())
+    }
+    .await;
+    jobs.finish(&job_id, &result);
+    result
 }
 
 #[tauri::command]
@@ -718,32 +753,40 @@ async fn restore_local_backup(
     path: String,
     database: tauri::State<'_, sqlx::SqlitePool>,
     database_path: tauri::State<'_, std::path::PathBuf>,
+    jobs: tauri::State<'_, jobs::JobManager>,
+    job_id: String,
 ) -> Result<database::AppSettings, String> {
-    let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
-    let target = database_path.inner().clone();
-    let settings = tokio::task::spawn_blocking(move || backup::restore(&target, &bytes))
-        .await
-        .map_err(|e| e.to_string())??;
-    let settings: database::AppSettings =
-        serde_json::from_str(&settings).map_err(|e| e.to_string())?;
-    for (key, value) in [
-        ("theme", settings.theme.as_str()),
-        ("time-format", settings.time_format.as_str()),
-        ("listening-unit", settings.listening_unit.as_str()),
-        ("language", settings.language.as_str()),
-        ("spotify-client-id", settings.spotify_client_id.as_str()),
-        (
-            "spotify-live-tracking",
-            if settings.spotify_live_tracking {
-                "true"
-            } else {
-                "false"
-            },
-        ),
-    ] {
-        database::write_app_setting(&database, key, value).await?;
+    let _permit = jobs.start(&job_id, "backup-restore").await?;
+    let result = async {
+        let bytes = tokio::fs::read(path).await.map_err(|e| e.to_string())?;
+        let target = database_path.inner().clone();
+        let settings = tokio::task::spawn_blocking(move || backup::restore(&target, &bytes))
+            .await
+            .map_err(|e| e.to_string())??;
+        let settings: database::AppSettings =
+            serde_json::from_str(&settings).map_err(|e| e.to_string())?;
+        for (key, value) in [
+            ("theme", settings.theme.as_str()),
+            ("time-format", settings.time_format.as_str()),
+            ("listening-unit", settings.listening_unit.as_str()),
+            ("language", settings.language.as_str()),
+            ("spotify-client-id", settings.spotify_client_id.as_str()),
+            (
+                "spotify-live-tracking",
+                if settings.spotify_live_tracking {
+                    "true"
+                } else {
+                    "false"
+                },
+            ),
+        ] {
+            database::write_app_setting(&database, key, value).await?;
+        }
+        Ok(settings)
     }
-    Ok(settings)
+    .await;
+    jobs.finish(&job_id, &result.as_ref().map(|_| ()).map_err(Clone::clone));
+    result
 }
 
 #[tauri::command]
@@ -762,8 +805,13 @@ async fn set_app_setting(
 #[tauri::command]
 async fn check_database_integrity(
     database: tauri::State<'_, sqlx::SqlitePool>,
+    jobs: tauri::State<'_, jobs::JobManager>,
+    job_id: String,
 ) -> Result<String, String> {
-    database::integrity_check(&database).await
+    let _permit = jobs.start(&job_id, "integrity-check").await?;
+    let result = database::integrity_check(&database).await;
+    jobs.finish(&job_id, &result.as_ref().map(|_| ()).map_err(Clone::clone));
+    result
 }
 
 #[tauri::command]
@@ -794,9 +842,14 @@ async fn rename_local_profile(
 #[tauri::command]
 async fn delete_local_profile(
     database: tauri::State<'_, sqlx::SqlitePool>,
+    jobs: tauri::State<'_, jobs::JobManager>,
     profile_id: String,
+    job_id: String,
 ) -> Result<(), String> {
-    database::delete_profile(&database, &profile_id).await
+    let _permit = jobs.start(&job_id, "profile-delete").await?;
+    let result = database::delete_profile(&database, &profile_id).await;
+    jobs.finish(&job_id, &result);
+    result
 }
 
 #[tauri::command]
@@ -810,11 +863,16 @@ async fn list_profile_imports(
 #[tauri::command]
 async fn delete_profile_import_file(
     database: tauri::State<'_, sqlx::SqlitePool>,
+    jobs: tauri::State<'_, jobs::JobManager>,
     profile_id: String,
     import_id: String,
     filename: String,
+    job_id: String,
 ) -> Result<(), String> {
-    database::delete_import_file(&database, &profile_id, &import_id, &filename).await
+    let _permit = jobs.start(&job_id, "import-delete").await?;
+    let result = database::delete_import_file(&database, &profile_id, &import_id, &filename).await;
+    jobs.finish(&job_id, &result);
+    result
 }
 
 #[tauri::command]
@@ -1012,6 +1070,7 @@ pub fn run() {
             tauri::async_runtime::block_on(sqlx::query("INSERT OR IGNORE INTO profiles(id,name) VALUES('default','My listening history')").execute(&database))?;
             let library_index_pool = database.clone();
             app.manage(database);
+            app.manage(jobs::JobManager::default());
             tauri::async_runtime::spawn(async move {
                 if let Err(error) = database::ensure_library_index(&library_index_pool).await {
                     eprintln!("Failed to build library index: {error}");
@@ -1045,6 +1104,7 @@ pub fn run() {
             import_history_file,
             import_history_folder,
             cancel_history_import,
+            get_background_job,
             get_listening_statistics,
             get_top_tracks,
             get_advanced_analytics,

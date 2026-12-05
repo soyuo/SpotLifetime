@@ -74,7 +74,7 @@ export default function DataManagement({ profileId, onProfileChange }: { profile
     if (!path) return;
     setBusy(true);
     try {
-      await invoke("create_local_backup", { path });
+      await invoke("create_local_backup", { path, jobId: crypto.randomUUID() });
       setMessage("Local backup created with a consistent database snapshot and integrity manifest.");
     } catch (error) { setMessage(String(error)); }
     finally { setBusy(false); }
@@ -86,7 +86,7 @@ export default function DataManagement({ profileId, onProfileChange }: { profile
     if (!window.confirm("Restore this backup? It will replace all profiles and listening history on this device.")) return;
     setBusy(true);
     try {
-      await invoke("restore_local_backup", { path });
+      await invoke("restore_local_backup", { path, jobId: crypto.randomUUID() });
       await invalidateLocalData(client);
       setMessage("Backup restored. Reload SpotLifetime to apply its saved preferences.");
     } catch (error) { setMessage(String(error)); }
@@ -96,7 +96,7 @@ export default function DataManagement({ profileId, onProfileChange }: { profile
   async function verifyDatabase() {
     setBusy(true);
     try {
-      const result = await invoke<string>("check_database_integrity");
+      const result = await invoke<string>("check_database_integrity", { jobId: crypto.randomUUID() });
       setMessage(result === "ok" ? "Local database integrity check passed." : `Database integrity check reported: ${result}`);
     } catch (error) { setMessage(String(error)); }
     finally { setBusy(false); }
@@ -106,7 +106,7 @@ export default function DataManagement({ profileId, onProfileChange }: { profile
     if (!window.confirm(`Remove import “${file.filename}”? Records shared with another import will be kept.`)) return;
     setBusy(true);
     try {
-      await invoke("delete_profile_import_file", { profileId, importId: file.id, filename: file.filename });
+      await invoke("delete_profile_import_file", { profileId, importId: file.id, filename: file.filename, jobId: crypto.randomUUID() });
       await invalidateLocalData(client);
       setMessage("Import removed. Records still referenced by another import were retained.");
     } catch (error) { setMessage(String(error)); }
@@ -129,7 +129,7 @@ export default function DataManagement({ profileId, onProfileChange }: { profile
     if (!selected || !window.confirm(`Delete profile “${selected.name}” and all of its local history? This cannot be undone.`)) return;
     setBusy(true);
     try {
-      await invoke("delete_local_profile", { profileId });
+      await invoke("delete_local_profile", { profileId, jobId: crypto.randomUUID() });
       await client.invalidateQueries();
       const remaining = profiles.data?.find((profile) => profile.id !== profileId);
       if (remaining) onProfileChange(remaining.id);
