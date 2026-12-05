@@ -5,3 +5,5 @@ Catalog queries are profile-scoped and return at most 100 records per request. L
 History is paged in deterministic timestamp and stream-ID order. Search, platform, UTC date boundaries, status, source provenance, and skipped state are applied in SQLite before pagination. Imported source provenance is read from the many-to-many import links; live tracker rows fall back to their recorded stream source. Missing shuffle, offline, skip, or catalog values remain unavailable instead of being inferred.
 
 Track details show only metrics already stored in the local profile. The history action opens matching records by title, and source/status/playback flags remain visible in the record details. Export remains available from Settings as profile CSV or JSON; these actions export the selected profile rather than silently omitting records outside the current page.
+
+History detail rows expose source provenance, playback flags, confirmation status, and the latest reconciliation outcome when a stream participates in Spotify history reconciliation. A missing outcome means no reconciliation record exists for that stream.
