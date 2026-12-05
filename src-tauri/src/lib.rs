@@ -1486,3 +1486,144 @@ pub fn run() {
             }
         });
 }
+
+#[cfg(test)]
+mod ipc_workflow_tests {
+    use super::{create_local_backup, get_overview_data_status, restore_local_backup};
+    use crate::{database, jobs};
+    use serde_json::{Value, json};
+    use sqlx::sqlite::SqlitePoolOptions;
+    use tauri::{
+        Manager,
+        test::{INVOKE_KEY, mock_builder, mock_context, noop_assets},
+    };
+
+    fn invoke(
+        window: &tauri::WebviewWindow<tauri::test::MockRuntime>,
+        command: &str,
+        args: Value,
+    ) -> Result<Value, Value> {
+        tauri::test::get_ipc_response(
+            window,
+            tauri::webview::InvokeRequest {
+                cmd: command.into(),
+                callback: tauri::ipc::CallbackFn(0),
+                error: tauri::ipc::CallbackFn(1),
+                url: if cfg!(windows) {
+                    "http://tauri.localhost".parse().unwrap()
+                } else {
+                    "tauri://localhost".parse().unwrap()
+                },
+                body: tauri::ipc::InvokeBody::Json(args),
+                headers: Default::default(),
+                invoke_key: INVOKE_KEY.to_owned(),
+            },
+        )
+        .map(|body| body.deserialize::<Value>().unwrap())
+    }
+
+    #[tokio::test]
+    async fn ipc_import_updates_the_profile_overview() {
+        let directory = tempfile::tempdir().unwrap();
+        let database_path = directory.path().join("workflow.sqlite");
+        let pool = SqlitePoolOptions::new()
+            .connect_with(
+                sqlx::sqlite::SqliteConnectOptions::new()
+                    .filename(&database_path)
+                    .create_if_missing(true),
+            )
+            .await
+            .unwrap();
+        database::migrate(&pool).await.unwrap();
+        database::create_profile(&pool, "fixture-profile", "Synthetic profile")
+            .await
+            .unwrap();
+
+        let app = mock_builder()
+            .manage(pool)
+            .manage(database_path.clone())
+            .manage(jobs::JobManager::default())
+            .invoke_handler(tauri::generate_handler![
+                get_overview_data_status,
+                create_local_backup,
+                restore_local_backup
+            ])
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let window = tauri::WebviewWindowBuilder::new(&app, "main", Default::default())
+            .build()
+            .unwrap();
+
+        let history = directory.path().join("fixture.json");
+        std::fs::write(
+            &history,
+            include_str!("../../fixtures/spotify-history/extended-audio.json"),
+        )
+        .unwrap();
+        let raw = std::fs::read(&history).unwrap();
+        let imported = database::import_history_cancellable(
+            &app.state::<sqlx::SqlitePool>(),
+            "fixture-profile",
+            "fixture.json",
+            &raw,
+            || false,
+        )
+        .await
+        .unwrap();
+        assert_eq!(imported.inserted, 2);
+
+        let overview = invoke(
+            &window,
+            "get_overview_data_status",
+            json!({ "profileId": "fixture-profile" }),
+        )
+        .unwrap();
+        assert_eq!(overview["confirmedRecords"], 1);
+
+        let archive = directory.path().join("backup.zip");
+        invoke(
+            &window,
+            "create_local_backup",
+            json!({ "path": archive, "jobId": "workflow-backup" }),
+        )
+        .unwrap();
+        sqlx::query("DELETE FROM streams WHERE profile_id = 'fixture-profile'")
+            .execute(app.state::<sqlx::SqlitePool>().inner())
+            .await
+            .unwrap();
+        let restored = invoke(
+            &window,
+            "restore_local_backup",
+            json!({ "path": archive, "jobId": "workflow-restore" }),
+        )
+        .unwrap();
+        assert_eq!(restored["theme"], "dark");
+        let overview = invoke(
+            &window,
+            "get_overview_data_status",
+            json!({ "profileId": "fixture-profile" }),
+        )
+        .unwrap();
+        assert_eq!(overview["confirmedRecords"], 1);
+
+        drop(window);
+        drop(app);
+        let reopened_pool = database::connect(&database_path).await.unwrap();
+        let reopened_app = mock_builder()
+            .manage(reopened_pool)
+            .invoke_handler(tauri::generate_handler![get_overview_data_status])
+            .build(mock_context(noop_assets()))
+            .unwrap();
+        let reopened_window =
+            tauri::WebviewWindowBuilder::new(&reopened_app, "main", Default::default())
+                .build()
+                .unwrap();
+        let overview = invoke(
+            &reopened_window,
+            "get_overview_data_status",
+            json!({ "profileId": "fixture-profile" }),
+        )
+        .unwrap();
+        assert_eq!(overview["confirmedRecords"], 1);
+    }
+}
