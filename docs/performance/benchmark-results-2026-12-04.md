@@ -64,3 +64,19 @@ The corrected query was measured in three separate query-only test processes aga
 | Track page at offset 49,900 | 193; 333; 241; 246; 215 | 204; 195; 181; 213; 199 | 201; 235; 195; 192; 200 | 201 | 181–333 |
 
 Database open/migration was 3 ms in each process; the already-created library index took 0 ms. The corrected stream totals still miss the 500 ms dashboard budget on a cache miss, while search and the median page query remain within their targets. The first-open index build and cold analytics query remain tracked as follow-up work in issue #45.
+
+## One-pass analytics follow-up
+
+`advanced_analytics` now streams the selected previous and current periods once, then builds totals, skip rate, hour/weekday/platform/heatmap buckets, and both top-track rankings in the backend. `listening_statistics` marks its shared profile-stream CTE `MATERIALIZED` so SQLite does not rescan the base stream query for artist and album totals.
+
+The query-only benchmark was repeated in three independent processes against the same persisted 1M-row database. Each process took five samples. The library index already existed, no records were imported, and the database and OS file cache were warm.
+
+| Operation | Process 1 (ms) | Process 2 (ms) | Process 3 (ms) | Pooled median | Pooled range |
+|---|---|---|---|---:|---:|
+| Profile statistics | 1,715; 1,694; 2,034; 1,921; 1,861 | 1,957; 2,276; 1,800; 1,921; 1,858 | 2,059; 1,783; 2,244; 2,425; 1,775 | 1,921 | 1,694–2,425 |
+| Advanced analytics | 4,841; 5,147; 6,573; 6,363; 6,399 | 7,369; 6,185; 6,220; 6,091; 7,215 | 6,352; 6,599; 7,561; 7,323; 6,180 | 6,363 | 4,841–7,561 |
+| Track search | 10; 11; 12; 12; 13 | 16; 12; 12; 13; 13 | 13; 14; 13; 12; 12 | 12 | 10–16 |
+| Track page at offset 10,000 | 174; 191; 219; 194; 212 | 283; 208; 209; 209; 232 | 190; 231; 236; 203; 198 | 209 | 174–283 |
+| Track page at offset 49,900 | 185; 206; 236; 207; 221 | 281; 221; 218; 218; 256 | 199; 238; 241; 220; 217 | 220 | 185–281 |
+
+Database open/migration took 5, 5, and 3 ms; the existing library index took 0 ms in all three processes. Compared with the earlier three-process query-only run, pooled advanced-analytics median fell from 8,539 ms to 6,363 ms; profile statistics changed from 2,012 ms to 1,921 ms. This is a warm-cache observation, not a cold-disk or desktop-startup result. The 500 ms aggregate target remains unmet, so the UI's in-memory cache continues to provide fast repeat navigation while cold aggregate work remains a follow-up.
