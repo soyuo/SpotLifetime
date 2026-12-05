@@ -132,14 +132,105 @@ pub struct ReconciliationReviewItem {
     pub estimated_title: Option<String>,
     pub official_ended_at: String,
     pub estimated_ended_at: Option<String>,
+    pub official_duration_ms: i64,
+    pub estimated_duration_ms: Option<i64>,
+    pub official_source: String,
+    pub estimated_source: Option<String>,
 }
 
 pub async fn reconciliation_review(
     pool: &SqlitePool,
     profile_id: &str,
 ) -> Result<Vec<ReconciliationReviewItem>, String> {
-    sqlx::query_as("SELECT r.outcome,r.official_stream_id,r.estimated_stream_id,om.title AS official_title,em.title AS estimated_title,os.ended_at AS official_ended_at,es.ended_at AS estimated_ended_at FROM stream_reconciliations r JOIN streams os ON os.id=r.official_stream_id JOIN media_items om ON om.id=os.media_id LEFT JOIN streams es ON es.id=r.estimated_stream_id LEFT JOIN media_items em ON em.id=es.media_id WHERE r.profile_id=? AND r.outcome IN ('MATCHED','POSSIBLE_MATCH','CONFLICT','UNMATCHED') ORDER BY CASE r.outcome WHEN 'CONFLICT' THEN 0 WHEN 'POSSIBLE_MATCH' THEN 1 WHEN 'UNMATCHED' THEN 2 ELSE 3 END,r.created_at DESC,r.id DESC LIMIT 100")
+    sqlx::query_as("SELECT r.outcome,r.official_stream_id,es.id AS estimated_stream_id,om.title AS official_title,em.title AS estimated_title,os.ended_at AS official_ended_at,es.ended_at AS estimated_ended_at,os.ms_played AS official_duration_ms,es.ms_played AS estimated_duration_ms,os.source AS official_source,es.source AS estimated_source FROM stream_reconciliations r JOIN streams os ON os.id=r.official_stream_id JOIN media_items om ON om.id=os.media_id LEFT JOIN streams es ON es.id=r.estimated_stream_id OR (r.outcome='CONFLICT' AND r.estimated_stream_id IS NULL AND es.profile_id=os.profile_id AND es.media_id=os.media_id AND es.source='LIVE_TRACKER' AND es.status='CONFLICTED' AND ABS((julianday(es.ended_at)-julianday(os.ended_at))*86400000)<=300000) LEFT JOIN media_items em ON em.id=es.media_id WHERE r.profile_id=? AND r.outcome IN ('MATCHED','POSSIBLE_MATCH','CONFLICT','UNMATCHED') ORDER BY CASE r.outcome WHEN 'CONFLICT' THEN 0 WHEN 'POSSIBLE_MATCH' THEN 1 WHEN 'UNMATCHED' THEN 2 ELSE 3 END,r.created_at DESC,r.id DESC LIMIT 100")
         .bind(profile_id).fetch_all(pool).await.map_err(|error| error.to_string())
+}
+
+#[derive(serde::Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct DuplicateCluster {
+    pub profile_id: String,
+    pub fingerprint: String,
+    pub occurrence_count: i64,
+    pub first_seen: String,
+    pub last_seen: String,
+    pub sources: String,
+    pub provenance: String,
+}
+
+pub async fn suspected_duplicate_clusters(
+    pool: &SqlitePool,
+    profile_id: &str,
+) -> Result<Vec<DuplicateCluster>, String> {
+    sqlx::query_as("SELECT s.profile_id,s.fingerprint,COUNT(*) AS occurrence_count,MIN(s.ended_at) AS first_seen,MAX(s.ended_at) AS last_seen,group_concat(DISTINCT s.source) AS sources,COALESCE(group_concat(DISTINCT f.filename),'No imported-file provenance') AS provenance FROM streams s LEFT JOIN stream_imports si ON si.stream_id=s.id LEFT JOIN import_files f ON f.id=si.import_file_id WHERE s.profile_id=? AND s.fingerprint IS NOT NULL GROUP BY s.profile_id,s.fingerprint HAVING COUNT(*)>1 ORDER BY occurrence_count DESC,last_seen DESC LIMIT 50")
+        .bind(profile_id).fetch_all(pool).await.map_err(|e|e.to_string())
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReconciliationPreview {
+    pub profile_id: String,
+    pub official_stream_id: i64,
+    pub estimated_stream_id: i64,
+    pub outcome: String,
+    pub confirmed_before: i64,
+    pub estimated_before: i64,
+    pub reconciled_before: i64,
+    pub confirmed_after: i64,
+    pub estimated_after: i64,
+    pub reconciled_after: i64,
+}
+
+pub async fn preview_reconciliation(
+    pool: &SqlitePool,
+    profile_id: &str,
+    official_id: i64,
+    estimated_id: i64,
+) -> Result<ReconciliationPreview, String> {
+    let row: Option<(String, String, String, String, i64, i64)> = sqlx::query_as("SELECT r.outcome,os.profile_id,es.profile_id,es.status,os.ms_played,es.ms_played FROM stream_reconciliations r JOIN streams os ON os.id=r.official_stream_id JOIN streams es ON es.id=? AND es.media_id=os.media_id AND es.profile_id=os.profile_id AND (es.id=r.estimated_stream_id OR (r.outcome='CONFLICT' AND r.estimated_stream_id IS NULL AND es.status='CONFLICTED')) WHERE r.profile_id=? AND r.official_stream_id=? AND os.status='CONFIRMED' AND r.outcome IN ('POSSIBLE_MATCH','CONFLICT')")
+        .bind(estimated_id).bind(profile_id).bind(official_id).fetch_optional(pool).await.map_err(|e|e.to_string())?;
+    let (outcome, official_profile, estimated_profile, estimated_status, _, _) =
+        row.ok_or_else(|| "Reconciliation candidate is stale or unavailable".to_owned())?;
+    if official_profile != profile_id
+        || estimated_profile != profile_id
+        || estimated_status != "ESTIMATED" && estimated_status != "CONFLICTED"
+    {
+        return Err("Reconciliation candidate is stale or belongs to another profile".to_owned());
+    }
+    let (confirmed, estimated, reconciled): (i64,i64,i64) = sqlx::query_as("SELECT COALESCE(SUM(status='CONFIRMED'),0),COALESCE(SUM(status='ESTIMATED'),0),COALESCE(SUM(status='RECONCILED'),0) FROM streams WHERE profile_id=?").bind(profile_id).fetch_one(pool).await.map_err(|e|e.to_string())?;
+    let after_confirmed = confirmed;
+    let after_estimated = estimated - i64::from(estimated_status == "ESTIMATED");
+    let after_reconciled = reconciled + 1;
+    Ok(ReconciliationPreview {
+        profile_id: profile_id.to_owned(),
+        official_stream_id: official_id,
+        estimated_stream_id: estimated_id,
+        outcome,
+        confirmed_before: confirmed,
+        estimated_before: estimated,
+        reconciled_before: reconciled,
+        confirmed_after: after_confirmed,
+        estimated_after: after_estimated,
+        reconciled_after: after_reconciled,
+    })
+}
+
+pub async fn confirm_reconciliation(
+    pool: &SqlitePool,
+    preview: ReconciliationPreview,
+) -> Result<(), String> {
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    let affected=sqlx::query("UPDATE stream_reconciliations SET outcome='MATCHED',estimated_stream_id=? WHERE profile_id=? AND official_stream_id=? AND (estimated_stream_id=? OR (outcome='CONFLICT' AND estimated_stream_id IS NULL)) AND outcome=? AND outcome IN ('POSSIBLE_MATCH','CONFLICT')")
+        .bind(preview.estimated_stream_id).bind(&preview.profile_id).bind(preview.official_stream_id).bind(preview.estimated_stream_id).bind(&preview.outcome).execute(&mut *tx).await.map_err(|e|e.to_string())?.rows_affected();
+    if affected != 1 {
+        return Err("Reconciliation candidate changed after preview".into());
+    }
+    let changed=sqlx::query("UPDATE streams SET status='RECONCILED' WHERE id=? AND profile_id=? AND status IN ('ESTIMATED','CONFLICTED')")
+        .bind(preview.estimated_stream_id).bind(&preview.profile_id).execute(&mut *tx).await.map_err(|e|e.to_string())?.rows_affected();
+    if changed != 1 {
+        return Err("Estimated record changed after preview".into());
+    }
+    tx.commit().await.map_err(|e| e.to_string())
 }
 
 pub async fn profile_integrity_summary(
@@ -2680,6 +2771,110 @@ mod tests {
         assert_eq!(rows[0].outcome, "UNMATCHED");
         assert_eq!(rows[1].outcome, "MATCHED");
         assert_eq!(rows[0].official_title, "Review track");
+    }
+
+    #[tokio::test]
+    async fn reconciliation_preview_is_profile_scoped_and_confirmation_updates_atomically() {
+        let pool = memory_db().await;
+        migrate(&pool).await.unwrap();
+        sqlx::query("INSERT INTO profiles(id,name) VALUES('p','Profile'),('other','Other')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let media: i64 = sqlx::query_scalar("INSERT INTO media_items(identity_key,media_type,title) VALUES('preview','MUSIC','Preview track') RETURNING id").fetch_one(&pool).await.unwrap();
+        let official: i64 = sqlx::query_scalar("INSERT INTO streams(profile_id,media_id,ended_at,ms_played,source,status,fingerprint) VALUES('p',?,'2025-01-01T00:00:00Z',60000,'SPOTIFY_EXTENDED_EXPORT','CONFIRMED','o') RETURNING id").bind(media).fetch_one(&pool).await.unwrap();
+        let estimated: i64 = sqlx::query_scalar("INSERT INTO streams(profile_id,media_id,ended_at,ms_played,source,status,fingerprint) VALUES('p',?,'2025-01-01T00:00:05Z',58000,'LIVE_TRACKER','ESTIMATED','e') RETURNING id").bind(media).fetch_one(&pool).await.unwrap();
+        sqlx::query("INSERT INTO stream_reconciliations(profile_id,official_stream_id,estimated_stream_id,outcome) VALUES('p',?,?,'POSSIBLE_MATCH')").bind(official).bind(estimated).execute(&pool).await.unwrap();
+        let preview = preview_reconciliation(&pool, "p", official, estimated)
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                preview.estimated_before,
+                preview.estimated_after,
+                preview.reconciled_after
+            ),
+            (1, 0, 1)
+        );
+        assert!(
+            preview_reconciliation(&pool, "other", official, estimated)
+                .await
+                .is_err()
+        );
+        confirm_reconciliation(&pool, preview).await.unwrap();
+        let status: String = sqlx::query_scalar("SELECT status FROM streams WHERE id=?")
+            .bind(estimated)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let outcome: String = sqlx::query_scalar(
+            "SELECT outcome FROM stream_reconciliations WHERE official_stream_id=?",
+        )
+        .bind(official)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            (status.as_str(), outcome.as_str()),
+            ("RECONCILED", "MATCHED")
+        );
+
+        let conflict_official: i64 = sqlx::query_scalar("INSERT INTO streams(profile_id,media_id,ended_at,ms_played,source,status,fingerprint) VALUES('p',?,'2025-02-01T00:00:00Z',60000,'SPOTIFY_EXTENDED_EXPORT','CONFIRMED','official-conflict') RETURNING id").bind(media).fetch_one(&pool).await.unwrap();
+        let conflict_estimated: i64 = sqlx::query_scalar("INSERT INTO streams(profile_id,media_id,ended_at,ms_played,source,status,fingerprint) VALUES('p',?,'2025-02-01T00:00:10Z',59000,'LIVE_TRACKER','CONFLICTED','estimated-conflict') RETURNING id").bind(media).fetch_one(&pool).await.unwrap();
+        sqlx::query("INSERT INTO stream_reconciliations(profile_id,official_stream_id,estimated_stream_id,outcome) VALUES('p',?,NULL,'CONFLICT')").bind(conflict_official).execute(&pool).await.unwrap();
+        let review = reconciliation_review(&pool, "p").await.unwrap();
+        assert!(
+            review
+                .iter()
+                .any(|item| item.official_stream_id == conflict_official
+                    && item.estimated_stream_id == Some(conflict_estimated))
+        );
+        let conflict_preview =
+            preview_reconciliation(&pool, "p", conflict_official, conflict_estimated)
+                .await
+                .unwrap();
+        confirm_reconciliation(&pool, conflict_preview)
+            .await
+            .unwrap();
+        let selected: i64 = sqlx::query_scalar(
+            "SELECT estimated_stream_id FROM stream_reconciliations WHERE official_stream_id=?",
+        )
+        .bind(conflict_official)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(selected, conflict_estimated);
+    }
+
+    #[tokio::test]
+    async fn suspected_duplicate_clusters_keep_occurrences_and_scope_to_profile() {
+        let pool = memory_db().await;
+        migrate(&pool).await.unwrap();
+        create_profile(&pool, "p", "Profile").await.unwrap();
+        create_profile(&pool, "other", "Other").await.unwrap();
+        let media: i64 = sqlx::query_scalar("INSERT INTO media_items(identity_key,media_type,title) VALUES('cluster-test','MUSIC','Cluster') RETURNING id").fetch_one(&pool).await.unwrap();
+        sqlx::query("INSERT INTO imports(id,profile_id,source,total_count,inserted_count,duplicate_count,error_count,reconciled_count,status) VALUES('cluster-import','p','SPOTIFY_EXTENDED_EXPORT',2,2,0,0,0,'COMPLETED')").execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO import_files(id,import_id,filename,sha256,file_size,processed_count,status) VALUES('cluster-file','cluster-import','history.json','hash',10,2,'COMPLETED')").execute(&pool).await.unwrap();
+        for (profile, ending) in [
+            ("p", "2025-01-01T00:00:00Z"),
+            ("p", "2025-01-02T00:00:00Z"),
+            ("other", "2025-01-03T00:00:00Z"),
+        ] {
+            let stream: i64 = sqlx::query_scalar("INSERT INTO streams(profile_id,media_id,ended_at,ms_played,source,status,fingerprint) VALUES(?,?,?,60000,'SPOTIFY_EXTENDED_EXPORT','CONFIRMED','same') RETURNING id").bind(profile).bind(media).bind(ending).fetch_one(&pool).await.unwrap();
+            if profile == "p" {
+                sqlx::query("INSERT INTO stream_imports(stream_id,import_file_id,occurrence_index) VALUES(?,? ,?)").bind(stream).bind("cluster-file").bind(if ending.starts_with("2025-01-01") { 0 } else { 1 }).execute(&pool).await.unwrap();
+            }
+        }
+        let clusters = suspected_duplicate_clusters(&pool, "p").await.unwrap();
+        assert_eq!(clusters.len(), 1);
+        assert_eq!(clusters[0].occurrence_count, 2);
+        assert!(clusters[0].provenance.contains("history.json"));
+        assert!(
+            suspected_duplicate_clusters(&pool, "other")
+                .await
+                .unwrap()
+                .is_empty()
+        );
     }
 
     #[tokio::test]

@@ -950,6 +950,38 @@ async fn get_reconciliation_review(
 }
 
 #[tauri::command]
+async fn get_suspected_duplicate_clusters(
+    database: tauri::State<'_, sqlx::SqlitePool>,
+    profile_id: String,
+) -> Result<Vec<database::DuplicateCluster>, String> {
+    database::suspected_duplicate_clusters(&database, &profile_id).await
+}
+
+#[tauri::command]
+async fn preview_reconciliation(
+    database: tauri::State<'_, sqlx::SqlitePool>,
+    profile_id: String,
+    official_stream_id: i64,
+    estimated_stream_id: i64,
+) -> Result<database::ReconciliationPreview, String> {
+    database::preview_reconciliation(
+        &database,
+        &profile_id,
+        official_stream_id,
+        estimated_stream_id,
+    )
+    .await
+}
+
+#[tauri::command]
+async fn confirm_reconciliation(
+    database: tauri::State<'_, sqlx::SqlitePool>,
+    preview: database::ReconciliationPreview,
+) -> Result<(), String> {
+    database::confirm_reconciliation(&database, preview).await
+}
+
+#[tauri::command]
 async fn list_local_profiles(
     database: tauri::State<'_, sqlx::SqlitePool>,
 ) -> Result<Vec<database::LocalProfile>, String> {
@@ -1423,6 +1455,9 @@ pub fn run() {
             preview_profile_statistics_rebuild,
             rebuild_profile_statistics,
             get_reconciliation_review,
+            get_suspected_duplicate_clusters,
+            preview_reconciliation,
+            confirm_reconciliation,
             create_local_backup,
             restore_local_backup,
             list_local_profiles,
