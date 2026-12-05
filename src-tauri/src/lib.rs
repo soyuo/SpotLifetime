@@ -1,3 +1,4 @@
+mod automatic_backup;
 mod backup;
 mod desktop;
 mod history;
@@ -612,6 +613,14 @@ fn get_background_job(
     jobs: tauri::State<'_, jobs::JobManager>,
 ) -> Result<Option<jobs::JobSnapshot>, String> {
     jobs.get(&job_id)
+}
+
+#[tauri::command]
+fn cancel_background_job(
+    job_id: String,
+    jobs: tauri::State<'_, jobs::JobManager>,
+) -> Result<bool, String> {
+    jobs.cancel(&job_id)
 }
 
 #[tauri::command]
@@ -1344,8 +1353,16 @@ pub fn run() {
             }
             tauri::async_runtime::block_on(sqlx::query("INSERT OR IGNORE INTO profiles(id,name) VALUES('default','My listening history')").execute(&database))?;
             let library_index_pool = database.clone();
+            let backup_scheduler_pool = database.clone();
+            let backup_scheduler_path = managed_database_path.clone();
+            let background_jobs = jobs::JobManager::default();
             app.manage(database);
-            app.manage(jobs::JobManager::default());
+            app.manage(background_jobs.clone());
+            automatic_backup::start_scheduler(
+                backup_scheduler_pool,
+                backup_scheduler_path,
+                background_jobs,
+            );
             tauri::async_runtime::spawn(async move {
                 if let Err(error) = database::ensure_library_index(&library_index_pool).await {
                     eprintln!("Failed to build library index: {error}");
@@ -1380,6 +1397,7 @@ pub fn run() {
             import_history_folder,
             cancel_history_import,
             get_background_job,
+            cancel_background_job,
             get_listening_statistics,
             get_overview_data_status,
             get_overview_daily_activity,
@@ -1396,6 +1414,9 @@ pub fn run() {
             disconnect_spotify,
             get_spotify_playback
             ,get_app_settings,
+            automatic_backup::get_automatic_backup_status,
+            automatic_backup::configure_automatic_backups,
+            automatic_backup::open_automatic_backup_folder,
             set_app_setting,
             check_database_integrity,
             get_profile_integrity_summary,

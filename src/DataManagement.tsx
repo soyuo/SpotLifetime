@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { open, save } from "@tauri-apps/plugin-dialog";
@@ -10,6 +10,8 @@ import { UpdaterSettings } from "./UpdaterSettings";
 type Profile = { id: string; name: string };
 type ImportFile = { id: string; filename: string; importedAt: string; recordCount: number; totalCount: number; insertedCount: number; duplicateCount: number; errorCount: number; reconciledCount: number; status: string; errorDetails: string | null };
 type DesktopSettings = { closeToTray: boolean; launchOnStartup: boolean };
+type AutomaticBackupStatus = { enabled: boolean; cadence: "daily" | "weekly"; directory: string; lastSuccessAt: string | null; nextRunAt: string | null; lastError: string | null; activeJobId: string | null };
+type BackgroundJob = { id: string; status: string; completed: number; total: number | null; message: string | null; error: string | null; cancellable: boolean };
 type IntegritySummary = {
   confirmedRecords: number; estimatedRecords: number; reconciledRecords: number; conflictedRecords: number;
   suspectedDuplicateRecords: number; missingTitleRecords: number; unknownMediaRecords: number;
@@ -28,17 +30,58 @@ export default function DataManagement({ profileId, onProfileChange }: { profile
   const integrity = useQuery({ queryKey: ["profile-integrity", profileId], queryFn: () => invoke<IntegritySummary>("get_profile_integrity_summary", { profileId }), enabled: isTauri() });
   const reconciliation = useQuery({ queryKey: ["reconciliation-review", profileId], queryFn: () => invoke<ReconciliationItem[]>("get_reconciliation_review", { profileId }), enabled: isTauri() });
   const desktop = useQuery({ queryKey: ["desktop-settings"], queryFn: () => invoke<DesktopSettings>("get_desktop_settings"), enabled: isTauri() });
+  const automaticBackup = useQuery({ queryKey: ["automatic-backup-status"], queryFn: () => invoke<AutomaticBackupStatus>("get_automatic_backup_status"), enabled: isTauri(), refetchInterval: isTauri() ? 30000 : false });
+  const automaticBackupJob = useQuery({ queryKey: ["background-job", automaticBackup.data?.activeJobId], queryFn: () => invoke<BackgroundJob | null>("get_background_job", { jobId: automaticBackup.data?.activeJobId }), enabled: isTauri() && !!automaticBackup.data?.activeJobId, refetchInterval: 1000 });
   const [newName, setNewName] = useState("");
   const [rename, setRename] = useState("");
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
+  const [autoBackupEnabled, setAutoBackupEnabled] = useState(false);
+  const [autoBackupCadence, setAutoBackupCadence] = useState<"daily" | "weekly">("daily");
+  const [autoBackupDirectory, setAutoBackupDirectory] = useState("");
   const [exportFormat, setExportFormat] = useState<"json" | "csv">("json");
   const [exportStart, setExportStart] = useState("");
   const [exportEnd, setExportEnd] = useState("");
   const [exportMedia, setExportMedia] = useState("ALL");
   const [exportSummary, setExportSummary] = useState(true);
   const [exportFields, setExportFields] = useState(["endedAt", "msPlayed", "title", "artist", "album", "platform", "skipped", "shuffle", "offline", "status", "source"]);
+
+  useEffect(() => {
+    if (!automaticBackup.data) return;
+    setAutoBackupEnabled(automaticBackup.data.enabled);
+    setAutoBackupCadence(automaticBackup.data.cadence);
+    setAutoBackupDirectory(automaticBackup.data.directory);
+  }, [automaticBackup.data]);
+
+  async function saveAutomaticBackupSettings() {
+    setBusy(true);
+    try {
+      await invoke("configure_automatic_backups", { enabled: autoBackupEnabled, cadence: autoBackupCadence, directory: autoBackupDirectory });
+      await automaticBackup.refetch();
+      setMessage(t("Automatic backup settings saved."));
+    } catch (error) { setMessage(String(error)); }
+    finally { setBusy(false); }
+  }
+
+  async function chooseAutomaticBackupFolder() {
+    const path = await open({ directory: true, multiple: false, title: t("Choose backup folder") });
+    if (typeof path === "string") setAutoBackupDirectory(path);
+  }
+
+  async function openAutomaticBackupFolder() {
+    try { await invoke("open_automatic_backup_folder"); }
+    catch (error) { setMessage(String(error)); }
+  }
+
+  async function cancelAutomaticBackup() {
+    const jobId = automaticBackup.data?.activeJobId;
+    if (!jobId) return;
+    try {
+      await invoke("cancel_background_job", { jobId });
+      await automaticBackupJob.refetch();
+    } catch (error) { setMessage(String(error)); }
+  }
 
   async function toggleCloseToTray(enabled: boolean) {
     try {
@@ -216,6 +259,21 @@ export default function DataManagement({ profileId, onProfileChange }: { profile
             <div><strong>{t(item.outcome)} · {item.officialTitle}</strong><small>{new Date(item.officialEndedAt).toLocaleString()} · {item.estimatedTitle ?? t("No estimated match")}{item.estimatedEndedAt ? ` · ${new Date(item.estimatedEndedAt).toLocaleString()}` : ""}</small></div>
             <span>{item.outcome === "CONFLICT" ? t("Review required") : t("Needs review")}</span>
           </div>)}
+        </div>
+        <div className="management-card automatic-backup-card"><h2>{t("Automatic backups")}</h2><p>{t("Automatically create verified local backup archives on a schedule. Disabled by default.")}</p>
+          {automaticBackup.isError && <p role="alert">{String(automaticBackup.error)} <button onClick={() => void automaticBackup.refetch()}>{t("Retry")}</button></p>}
+          <label className="backup-toggle"><input type="checkbox" checked={autoBackupEnabled} onChange={(event) => setAutoBackupEnabled(event.target.checked)} />{t("Enable automatic backups")}</label>
+          <label>{t("Backup cadence")}<select value={autoBackupCadence} onChange={(event) => setAutoBackupCadence(event.target.value === "weekly" ? "weekly" : "daily")}><option value="daily">{t("Daily")}</option><option value="weekly">{t("Weekly")}</option></select></label>
+          <label>{t("Destination folder")}<span className="backup-folder-row"><input value={autoBackupDirectory} readOnly aria-label={t("Destination folder")} /><button type="button" disabled={busy} onClick={() => void chooseAutomaticBackupFolder()}>{t("Choose backup folder")}</button></span></label>
+          <p>{t("Backups retain up to 10 files")}</p>
+          <dl className="integrity-summary automatic-backup-status">
+            <div><dt>{t("Last successful backup")}</dt><dd>{automaticBackup.data?.lastSuccessAt ? new Date(automaticBackup.data.lastSuccessAt).toLocaleString() : t("No successful automatic backup yet")}</dd></div>
+            <div><dt>{t("Next backup")}</dt><dd>{automaticBackup.data?.nextRunAt ? new Date(automaticBackup.data.nextRunAt).toLocaleString() : t("Not scheduled")}</dd></div>
+          </dl>
+          {automaticBackup.data?.lastError && <p role="alert">{t("Last backup error")}: {automaticBackup.data.lastError}</p>}
+          {automaticBackup.data?.activeJobId && <div role="status"><p>{t("Automatic backup job")}: {automaticBackupJob.data?.status ?? t("Starting")}{automaticBackupJob.data?.message ? ` — ${automaticBackupJob.data.message}` : ""}</p>{automaticBackupJob.data?.error && <p role="alert">{automaticBackupJob.data.error}</p>}{automaticBackupJob.data?.cancellable && <button type="button" onClick={() => void cancelAutomaticBackup()}>{t("Cancel automatic backup")}</button>}</div>}
+          <button disabled={busy || automaticBackup.isLoading || (autoBackupEnabled && !autoBackupDirectory)} onClick={() => void saveAutomaticBackupSettings()}>{t("Save automatic backup settings")}</button>
+          <button disabled={!automaticBackup.data?.directory} onClick={() => void openAutomaticBackupFolder()}>{t("Open backup folder")}</button>
         </div>
         <div className="management-card"><h2>{t("Local backup")}</h2><p>{t("Create or restore a full local backup, or export this profile’s play history as JSON or CSV.")}</p><button disabled={busy} onClick={() => void saveBackup()}>{t("Create full backup")}</button><button disabled={busy} onClick={() => void restoreBackup()}>{t("Restore backup")}</button><button disabled={busy} onClick={() => void verifyDatabase()}>{t("Check database integrity")}</button><button disabled={busy} onClick={() => setExportOpen(true)}>{t("Configure history export")}</button></div>
         <div className="management-card"><h2>{t("Imported files")}</h2><button disabled={busy} onClick={() => void retryImport()}>{t("Choose history file to retry or import")}</button>{imports.isLoading && <p role="status">{t("Loading imported files…")}</p>}{imports.isError && <p role="alert">{String(imports.error)} <button onClick={() => void imports.refetch()}>{t("Retry")}</button></p>}{imports.data?.length === 0 && <p>{t("No imported files for this profile.")}</p>}{imports.data?.map((file) => <div className="managed-import" key={`${file.id}:${file.filename}`}><div><strong>{file.filename}</strong><small>{new Date(file.importedAt).toLocaleString()} · {t(file.status)} · {file.totalCount.toLocaleString()} {t("rows")} · {file.insertedCount} {t("new")} · {file.duplicateCount} {t("duplicates")} · {file.errorCount} {t("errors")} · {file.reconciledCount} {t("reconciled")}</small>{file.errorDetails && <small role="status">{file.errorDetails}</small>}</div><button className="danger-button" disabled={busy} onClick={() => void removeImport(file)}>{t("Remove")}</button></div>)}</div>

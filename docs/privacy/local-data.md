@@ -18,3 +18,7 @@ Restore checks the archive contents, hashes, database integrity, schema compatib
 # Configurable history exports
 
 History exports can be limited to a profile, media type, and UTC half-open time range. The date picker treats the selected through-date as inclusive and converts it to the following UTC midnight for the exclusive database bound. JSON and CSV can include a selected allowlist of playback metadata fields and an optional filtered record-count/listening-time summary. Rows are fetched in bounded keyset pages of 500, so export memory use does not grow with the full history. Internal database IDs and credentials are never included. These are profile exports; history-page filters do not alter them.
+
+## Automatic backups
+
+Enable automatic backups in **Profiles & privacy** to save a verified full backup to a chosen local folder daily or weekly. Automatic backups are disabled by default and do not run merely because the app starts. The scheduler saves the next run time and reports the last successful run and most recent error. It retains at most 10 archives named spotlifetime-auto-backup-*.zip; older matching archives are removed after a new archive is verified. Choose a local folder with enough free space. Each archive contains the same listening history and settings as a manual full backup and is not encrypted. The job is visible in background job status and can be cancelled while it is running.
