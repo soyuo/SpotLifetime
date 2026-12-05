@@ -11,7 +11,8 @@ const { invokeMock, isTauriMock } = vi.hoisted(() => ({
 }));
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock, isTauri: isTauriMock }));
-vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn() }));
+vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn(), open: vi.fn() }));
+vi.mock("./UpdaterSettings", () => ({ UpdaterSettings: () => null }));
 
 function renderLibrary(language: AppLanguage = "en") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -67,6 +68,39 @@ describe("library workflows", () => {
       const catalogCalls = invokeMock.mock.calls.filter(([command]) => command === "get_catalog_page");
       expect(catalogCalls[catalogCalls.length - 1]?.[1]).toMatchObject({ kind: "tracks", orderBy: "plays", profileId: "default" });
     });
+  });
+
+  it("opens the history export dialog from a global search action", async () => {
+    const user = userEvent.setup();
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "get_profile_integrity_summary") return Promise.resolve({ confirmedRecords: 0, estimatedRecords: 0, reconciledRecords: 0, conflictedRecords: 0, suspectedDuplicateRecords: 0, missingTitleRecords: 0, unknownMediaRecords: 0, firstListened: null, lastListened: null, databaseSizeBytes: 0, integrityResult: "ok", lastIntegrityCheck: null });
+      if (command === "get_automatic_backup_status") return Promise.resolve({ enabled: false, cadence: "daily", directory: "", lastSuccessAt: null, nextRunAt: null, lastError: null, activeJobId: null });
+      if (command === "get_desktop_settings") return Promise.resolve({ closeToTray: false, launchOnStartup: false });
+      if (command === "list_local_profiles" || command === "list_profile_imports" || command === "get_reconciliation_review" || command === "get_suspected_duplicate_clusters") return Promise.resolve([]);
+      return Promise.resolve([]);
+    });
+    renderLibrary();
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    await user.type(screen.getByRole("combobox", { name: "Search everything" }), "Export listening history");
+    await user.click(await screen.findByText("Configure history export"));
+    expect(await screen.findByRole("dialog", { name: "Configure history export" })).toBeTruthy();
+  });
+
+  it("opens the selected settings section from global search", async () => {
+    const user = userEvent.setup();
+    invokeMock.mockImplementation((command: string) => {
+      if (command === "get_profile_integrity_summary") return Promise.resolve({ confirmedRecords: 0, estimatedRecords: 0, reconciledRecords: 0, conflictedRecords: 0, suspectedDuplicateRecords: 0, missingTitleRecords: 0, unknownMediaRecords: 0, firstListened: null, lastListened: null, databaseSizeBytes: 0, integrityResult: "ok", lastIntegrityCheck: null });
+      if (command === "get_automatic_backup_status") return Promise.resolve({ enabled: false, cadence: "daily", directory: "", lastSuccessAt: null, nextRunAt: null, lastError: null, activeJobId: null });
+      if (command === "get_desktop_settings") return Promise.resolve({ closeToTray: false, launchOnStartup: false });
+      if (command === "list_local_profiles" || command === "list_profile_imports" || command === "get_reconciliation_review" || command === "get_suspected_duplicate_clusters") return Promise.resolve([]);
+      return Promise.resolve([]);
+    });
+    renderLibrary();
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    await user.type(screen.getByRole("combobox", { name: "Search everything" }), "Appearance");
+    await user.click(await screen.findByRole("option"));
+    expect(await screen.findByRole("heading", { name: "Appearance", level: 2 })).toBeTruthy();
+    expect(document.querySelector('[data-settings-section="appearance"]')).toBeTruthy();
   });
 
   it.each([
