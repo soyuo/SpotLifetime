@@ -1137,10 +1137,10 @@ pub async fn listening_statistics(
     minimum_valid_ms: i64,
 ) -> Result<ListeningStatistics, String> {
     let row = sqlx::query_as::<_, (i64, i64, i64, i64, i64, i64)>(
-        "SELECT COALESCE(SUM(CASE WHEN s.status='CONFIRMED' THEN s.ms_played ELSE 0 END),0), COUNT(*), COALESCE(SUM(CASE WHEN s.ms_played>=? THEN 1 ELSE 0 END),0), COUNT(DISTINCT CASE WHEN m.media_type='MUSIC' THEN m.id END), COUNT(DISTINCT ma.artist_id), COUNT(DISTINCT m.album_id) FROM streams s JOIN media_items m ON m.id=s.media_id LEFT JOIN media_artists ma ON ma.media_id=m.id WHERE s.profile_id=? AND s.status IN ('CONFIRMED','ESTIMATED') AND m.media_type='MUSIC'",
+        "WITH profile_streams AS (SELECT s.id,s.media_id,s.ms_played,s.status,m.album_id FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status IN ('CONFIRMED','ESTIMATED') AND m.media_type='MUSIC'), stream_totals AS (SELECT COALESCE(SUM(CASE WHEN status='CONFIRMED' THEN ms_played ELSE 0 END),0) AS total_ms,COUNT(*) AS total_records,COALESCE(SUM(CASE WHEN ms_played>=? THEN 1 ELSE 0 END),0) AS valid_streams,COUNT(DISTINCT media_id) AS unique_tracks FROM profile_streams), artist_totals AS (SELECT COUNT(DISTINCT ma.artist_id) AS unique_artists FROM profile_streams ps JOIN media_artists ma ON ma.media_id=ps.media_id), album_totals AS (SELECT COUNT(DISTINCT album_id) AS unique_albums FROM profile_streams WHERE album_id IS NOT NULL) SELECT total_ms,total_records,valid_streams,unique_tracks,unique_artists,unique_albums FROM stream_totals CROSS JOIN artist_totals CROSS JOIN album_totals",
     )
-    .bind(minimum_valid_ms.max(0))
     .bind(profile_id)
+    .bind(minimum_valid_ms.max(0))
     .fetch_one(pool)
     .await
     .map_err(|e| e.to_string())?;
@@ -1850,6 +1850,51 @@ mod tests {
         let confirmed_ms: i64 = sqlx::query_scalar("SELECT COALESCE(SUM(s.ms_played),0) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id='p' AND s.status='CONFIRMED' AND m.media_type='MUSIC'")
             .fetch_one(&pool).await.unwrap();
         assert_eq!((total, linked, duplicates, confirmed_ms), (2, 1, 1, 2400));
+    }
+
+    #[tokio::test]
+    async fn statistics_do_not_multiply_multi_artist_streams() {
+        let pool = memory_db().await;
+        migrate(&pool).await.unwrap();
+        sqlx::query("INSERT INTO profiles(id,name) VALUES('p','Local')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        import_history(&pool, "p", "multi-artist.json", br#"[{"ts":"2024-01-02T03:04:05Z","ms_played":40000,"spotify_track_uri":"spotify:track:multi","master_metadata_track_name":"Song","master_metadata_album_artist_name":"Artist One","master_metadata_album_album_name":"Album"}]"#)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO artists(name,normalized_name) VALUES('Artist Two','artist two')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let media_id: i64 = sqlx::query_scalar("SELECT id FROM media_items LIMIT 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        let artist_id: i64 = sqlx::query_scalar("SELECT id FROM artists WHERE name='Artist Two'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO media_artists(media_id,artist_id,credit_order) VALUES(?,?,1)")
+            .bind(media_id)
+            .bind(artist_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+
+        let stats = listening_statistics(&pool, "p", 30_000).await.unwrap();
+
+        assert_eq!(
+            stats,
+            ListeningStatistics {
+                total_ms: 40_000,
+                total_records: 1,
+                valid_streams: 1,
+                unique_tracks: 1,
+                unique_artists: 2,
+                unique_albums: 1,
+            }
+        );
     }
 
     #[tokio::test]
