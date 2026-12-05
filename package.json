@@ -9,7 +9,8 @@
     "desktop:build": "tauri build --bundles nsis,msi",
     "preview": "vite preview",
     "tauri": "tauri",
-    "check": "tsc --noEmit"
+    "check": "tsc --noEmit",
+    "test:query-cache": "node --test scripts/query-cache.test.mjs"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.108.4",

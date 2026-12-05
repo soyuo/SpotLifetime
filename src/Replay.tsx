@@ -11,7 +11,7 @@ export default function Replay({ profileId = "default" }: { profileId?: string }
   const [period, setPeriod] = useState("year");
   const [year, setYear] = useState(today.getUTCFullYear());
   const [month, setMonth] = useState(today.getUTCMonth() + 1);
-  const summary = useQuery({ queryKey: ["replay", period, year, month], queryFn: () => {
+  const summary = useQuery({ queryKey: ["replay", profileId, period, year, month], queryFn: () => {
     if (!isTauri()) throw new Error("Open SpotLifetime to create a recap from local history.");
     return invoke<Summary>("get_replay_summary", { profileId, period, year: period === "lifetime" ? null : year, month: period === "month" ? month : null });
   } });

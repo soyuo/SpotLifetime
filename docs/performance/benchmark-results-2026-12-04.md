@@ -25,8 +25,42 @@ The import path was optimized by caching media, artist, and album lookups within
 
 The 1M measurements miss the statistics, analytics, search, and library-query targets. The 1M import duration alone does not show whether the interface remains responsive. Full desktop startup, frame rate, memory, cached-dashboard behavior, and Windows Performance Recorder traces remain unmeasured. Windows Performance Recorder could not start because the host policy rejected system profiling (`Failed to enable the policy to profile system performance. Error code: 0xc5585011`).
 
-Two covering-index layouts were tested only in the temporary benchmark database. They produced inconsistent query timings and building them on the existing 1M-row database added 18,834 ms to that run’s database startup. They were not added to the application schema. A repeated plan-level investigation is needed before choosing a persistent index or pagination change.
+Two covering-index layouts were tested only in the temporary benchmark database. They produced inconsistent query timings and building them on the existing 1M-row database added 18,834 ms to that run’s database startup, so those candidates were rejected. Issue #43 later inspected the library query plan and added a targeted partial index with aggregate-first track pagination; the index is built after app startup. Follow-up results appear below.
 
 ## Desktop startup spot-check (2026-12-05)
 
 Five warm launches of the release executable used the same isolated Windows profile with an empty listening history. Each sample measured from process start until the app handled its documented `Ctrl+Q` shortcut; the shortcut was sent repeatedly while the window initialized so the endpoint reflects an interactive frontend, not just process creation. Samples were 2,925, 3,457, 2,245, 2,669, and 2,734 ms (median 2,734 ms; range 2,245–3,457 ms). The median is below the 3,000 ms target, while one sample exceeded it. This is a five-run warm-start spot-check, not a cold-start or tail-latency guarantee.
+
+## Query optimization follow-up (2026-12-05)
+
+The query-only benchmark was repeated in three separate Rust test processes against the same 1M-row database after adding the profile/media covering index and aggregate-first library queries. Each process ran five sequential samples per operation. The host remained Windows 11 Education with 16 logical CPUs and 15,825 MiB RAM. These are warm-database measurements; they do not represent cold-disk behavior.
+
+| Operation | Process A (ms) | Process B (ms) | Process C (ms) | Median of 15 | Range | Target |
+|---|---|---|---|---:|---:|---|
+| Profile statistics | 7,156; 2,012; 1,595; 1,715; 1,674 | 2,277; 2,469; 3,605; 3,507; 1,620 | 1,363; 2,179; 1,897; 1,707; 2,617 | 2,012 | 1,363–7,156 | cached dashboard ≤500 ms |
+| Advanced analytics, one-year range | 8,493; 8,829; 8,056; 7,675; 7,304 | 9,501; 8,937; 10,142; 8,539; 8,959 | 7,664; 11,148; 9,284; 8,469; 8,028 | 8,539 | 7,304–11,148 | cached dashboard ≤500 ms |
+| Track search for `Track 00001` | 22; 11; 14; 12; 12 | 22; 24; 11; 12; 12 | 11; 15; 12; 16; 12 | 12 | 11–24 | ≤500 ms |
+| Track page at offset 10,000 | 220; 189; 261; 186; 193 | 410; 506; 230; 201; 220 | 194; 281; 213; 296; 202 | 220 | 186–506 | ≤300 ms |
+| Track page at offset 49,900 | 214; 203; 261; 215; 208 | 448; 508; 270; 212; 242 | 229; 295; 228; 333; 210 | 229 | 203–508 | ≤300 ms |
+
+The backend cache-miss statistics and analytics queries still exceed 500 ms. The UI's React Query cache had no freshness window, so returning to an analytics view immediately repeated the expensive IPC query. The app now keeps query results fresh for five minutes and retains inactive entries for 30 minutes; local history deletion, profile deletion, and backup restore invalidate the cache. The targeted query-cache test measured a cached analytics fetch at 0.04 ms and confirmed invalidation causes a new fetch. This verifies a cache hit, not the first uncached dashboard load.
+
+The 1M database open/migration samples were 24, 5, and 4 ms (median 5 ms). A consistent snapshot of a v5 database with 1M streams measured the new covering-index build at 958 ms after database setup (4 ms). Tauri starts that index build asynchronously after managing the pool; the first library query waits for it only if it arrives before the build finishes. These are database measurements, not full application startup measurements.
+
+Search met its target in all 15 samples. Page medians met the 300 ms target, but individual samples reached 506 ms and 508 ms, so tail behavior remains above target. The expensive uncached statistics and advanced analytics paths also remain open performance work.
+
+## Aggregate correctness follow-up
+
+A targeted regression test added after the first report found that `listening_statistics` joined stream rows directly to artist credits. A single 40,000 ms play with two credited artists was therefore reported as 80,000 ms, two records, and two valid streams. The query now aggregates stream totals before counting artist credits; the regression test verifies 40,000 ms, one record, one valid stream, and two unique artists.
+
+The corrected query was measured in three separate query-only test processes against the same persisted one-million-stream database. Each process took five sequential samples; the database and library index were already present, and the benchmark did not import records. These are warm-cache process measurements, not cold-disk measurements.
+
+| Operation | Process 1 (ms) | Process 2 (ms) | Process 3 (ms) | Pooled median | Pooled range |
+|---|---|---|---|---:|---:|
+| Profile statistics | 2,282; 3,177; 5,326; 2,752; 2,854 | 2,467; 2,502; 2,655; 2,490; 3,100 | 2,741; 2,504; 2,648; 2,495; 2,549 | 2,648 | 2,282–5,326 |
+| Advanced analytics | 6,648; 8,694; 10,900; 8,323; 7,954 | 7,617; 7,003; 7,014; 8,051; 7,553 | 7,195; 7,800; 7,055; 6,884; 6,917 | 7,553 | 6,648–10,900 |
+| Track search | 11; 13; 12; 13; 12 | 12; 11; 12; 12; 10 | 12; 13; 10; 10; 11 | 12 | 10–13 |
+| Track page at offset 10,000 | 190; 266; 224; 223; 205 | 186; 179; 176; 187; 182 | 183; 232; 181; 174; 184 | 186 | 174–266 |
+| Track page at offset 49,900 | 193; 333; 241; 246; 215 | 204; 195; 181; 213; 199 | 201; 235; 195; 192; 200 | 201 | 181–333 |
+
+Database open/migration was 3 ms in each process; the already-created library index took 0 ms. The corrected stream totals still miss the 500 ms dashboard budget on a cache miss, while search and the median page query remain within their targets. The first-open index build and cold analytics query remain tracked as follow-up work in issue #45.
