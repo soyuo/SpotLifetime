@@ -27,7 +27,7 @@ type ReconciliationItem = {
 type ReconciliationPreview = { profileId: string; officialStreamId: number; estimatedStreamId: number; outcome: string; confirmedBefore: number; estimatedBefore: number; reconciledBefore: number; confirmedAfter: number; estimatedAfter: number; reconciledAfter: number };
 type DuplicateCluster = { profileId: string; fingerprint: string; occurrenceCount: number; firstSeen: string; lastSeen: string; sources: string; provenance: string };
 
-export default function DataManagement({ profileId, onProfileChange, theme, onThemeChange }: { profileId: string; onProfileChange: (id: string) => void; theme: AppearanceTheme; onThemeChange: (theme: AppearanceTheme) => void }) {
+export default function DataManagement({ profileId, onProfileChange, theme, onThemeChange, globalAction = null, settingsSection = null, onGlobalActionHandled }: { profileId: string; onProfileChange: (id: string) => void; theme: AppearanceTheme; onThemeChange: (theme: AppearanceTheme) => void; globalAction?: { id: string; action: "import" | "export" } | null; settingsSection?: "appearance" | null; onGlobalActionHandled?: () => void }) {
   const { language, changeLanguage, t } = useI18n();
   const client = useQueryClient();
   const profiles = useQuery({ queryKey: ["local-profiles"], queryFn: () => isTauri() ? invoke<Profile[]>("list_local_profiles") : Promise.reject(new Error(t("Open SpotLifetime to manage local data."))) });
@@ -224,6 +224,18 @@ export default function DataManagement({ profileId, onProfileChange, theme, onTh
     finally { setBusy(false); }
   }
 
+  useEffect(() => {
+    if (!globalAction) return;
+    if (globalAction.action === "import") void retryImport();
+    else setExportOpen(true);
+    onGlobalActionHandled?.();
+  }, [globalAction?.id]);
+
+  useEffect(() => {
+    if (!settingsSection) return;
+    document.querySelector('[data-settings-section="appearance"]')?.scrollIntoView?.({ block: "start" });
+  }, [settingsSection]);
+
   async function changeProfileName() {
     setBusy(true);
     try {
@@ -251,7 +263,7 @@ export default function DataManagement({ profileId, onProfileChange, theme, onTh
 
   return <section className="library-content data-management">
     <header className="content-heading"><div><span className="eyebrow">{t("LOCAL DATA")}</span><h1>{t("Profiles & privacy")}</h1><p>{t("Manage history stored on this device. Nothing is uploaded.")}</p></div></header>
-    <div className="management-card appearance-settings"><h2>{t("Appearance")}</h2><div className="theme-options">{appearanceThemes.map(option => <button key={option} type="button" aria-pressed={theme === option} className={`theme-card ${theme === option ? "selected" : ""}`} onClick={() => onThemeChange(option)}><span className={`theme-preview ${option}-preview`} />{t(option === "dark" ? "Dark" : option === "light" ? "Light" : "System")}{theme === option && <b aria-hidden="true">✓</b>}</button>)}</div></div>
+    <div className="management-card appearance-settings" data-settings-section="appearance"><h2>{t("Appearance")}</h2><div className="theme-options">{appearanceThemes.map(option => <button key={option} type="button" aria-pressed={theme === option} className={`theme-card ${theme === option ? "selected" : ""}`} onClick={() => onThemeChange(option)}><span className={`theme-preview ${option}-preview`} />{t(option === "dark" ? "Dark" : option === "light" ? "Light" : "System")}{theme === option && <b aria-hidden="true">✓</b>}</button>)}</div></div>
     <UpdaterSettings />
     <div className="management-card"><label className="desktop-setting-row"><span><strong>{t("Language")}</strong><small>{t("Choose the interface language.")}</small></span><select aria-label={t("Language")} value={language} onChange={event => { if (isAppLanguage(event.target.value)) changeLanguage(event.target.value); }}><option value="en">{t("English")}</option><option value="ko">{t("Korean")}</option></select></label></div>
     {isTauri() && <div className="management-card desktop-settings-card"><h2>{t("Desktop behavior")}</h2><p>{t("Keep the tracker available from the system tray while the main window is hidden.")}</p><label className="desktop-setting-row"><span><strong>{t("Launch on startup")}</strong><small>{t("Start SpotLifetime in the tray when you sign in to Windows.")}</small></span><input type="checkbox" aria-label="Launch on startup" checked={desktop.data?.launchOnStartup ?? false} disabled={desktop.isLoading} onChange={(event) => void toggleAutostart(event.target.checked)} /></label><label className="desktop-setting-row"><span><strong>{t("Minimize to tray on close")}</strong><small>Closing the window hides SpotLifetime. Use Quit SpotLifetime in the tray menu to exit.</small></span><input type="checkbox" aria-label="Minimize to tray on close" checked={desktop.data?.closeToTray ?? false} disabled={desktop.isLoading} onChange={(event) => void toggleCloseToTray(event.target.checked)} /></label><p className="desktop-shortcuts"><strong>Shortcuts:</strong> Ctrl+K search · Ctrl+O import · Ctrl+, settings · Ctrl+Q quit</p><p className="desktop-shortcuts">Window size and position are remembered automatically.</p></div>}
