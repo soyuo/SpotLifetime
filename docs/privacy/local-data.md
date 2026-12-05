@@ -2,6 +2,8 @@
 
 SpotLifetime keeps profiles, imported records, catalog metadata, and import provenance in its SQLite database. On Windows, the database is `spotlifetime.sqlite` in Tauri?s application data directory for `kr.soyuo.spotlifetime` (under `%APPDATA%`). The database is not uploaded. During migration from the previous package identity, the first launch copies an existing database from `%APPDATA%\com.spotlifetime.app` with SQLite backup and keeps the original file. Spotify credentials are stored separately in Windows Credential Manager.
 
+Profile export is available as JSON or UTF-8 CSV. CSV columns are stable and values containing commas, quotes, or line breaks use standard quote escaping. Folder import recursively considers regular `.json` files only, in sorted path order; unrelated file types and symlinks are not followed. Each file commits independently, so cancellation or a later invalid file does not roll back files already completed.
+
 Use **Profiles & privacy** to create, rename, or delete a profile, export its records as JSON, and remove an imported file. Profile deletion removes that profile?s streams and import records and is disabled for the last remaining profile.
 
 Removing an import file removes streams that have no remaining import provenance. A stream linked to another imported file is retained. Export writes only the chosen profile?s streams, with timestamps, duration, media details, source/status, and available playback flags; export output is written only to the path selected by the user.
