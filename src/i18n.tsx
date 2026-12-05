@@ -194,6 +194,47 @@ const korean: Record<string, string> = {
   "Review and install": "검토 후 설치",
 };
 
+Object.assign(korean, {
+  "Listening Overview": "음악 감상 개요",
+  "ANALYTICS": "분석",
+  "Your entire listening journey.": "지금까지의 음악 감상 기록을 한눈에 확인하세요.",
+  "TOTAL LISTENING TIME": "총 감상 시간",
+  "Equivalent to continuous listening": "연속해서 들었을 때의 시간입니다",
+  "First listened": "첫 감상",
+  "Last listened": "최근 감상",
+  "Total streams": "총 재생 수",
+  "Unique tracks": "고유 트랙",
+  "Artists": "아티스트",
+  "Albums": "앨범",
+  "Listening days": "감상한 날짜",
+  "Daily average": "하루 평균",
+  "Listening Activity": "감상 활동",
+  "Yearly": "연간",
+  "Activity year": "활동 연도",
+  "Year total": "연간 합계",
+  "Top Tracks": "많이 들은 트랙",
+  "Top Artists": "많이 들은 아티스트",
+  "Top Albums": "많이 들은 앨범",
+  "Activity Heatmap": "감상 활동 히트맵",
+  "Less": "적음",
+  "More": "많음",
+  "Longest listening day": "가장 오래 들은 날",
+  "Longest streak": "가장 긴 연속 감상",
+  "Most active hour": "가장 활발한 시간",
+  "Most active weekday": "가장 활발한 요일",
+  "Recent History": "최근 감상 기록",
+  "View all": "모두 보기",
+  "Data Status": "데이터 상태",
+  "Import More Data": "데이터 더 가져오기",
+  "No listening history yet": "아직 감상 기록이 없습니다",
+  "Import your Spotify history to see your activity here.": "Spotify 기록을 가져오면 이곳에서 감상 활동을 확인할 수 있습니다.",
+  "Range": "기간",
+  "Confirmed": "확정",
+  "Estimated live": "실시간 추정",
+  "Last imported": "마지막 가져오기",
+  "Export is available in Data Management": "데이터 관리에서 내보내기를 진행합니다",
+});
+
 export function useI18n() {
   const { language, changeLanguage } = useContext(LanguageContext);
   const t = (text: string) => translate(language, text);
