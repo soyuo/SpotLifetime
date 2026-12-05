@@ -52,6 +52,20 @@ describe("library workflows", () => {
     await waitFor(() => expect(screen.getByText("No history yet")).toBeTruthy());
   });
 
+  it("passes the selected catalog sort to the local query", async () => {
+    const user = userEvent.setup();
+    invokeMock.mockResolvedValue([]);
+    renderLibrary();
+
+    await user.click(screen.getByRole("button", { name: /^Tracks$/ }));
+    await user.selectOptions(screen.getByRole("combobox", { name: "Sort library" }), "plays");
+
+    await waitFor(() => {
+      const catalogCalls = invokeMock.mock.calls.filter(([command]) => command === "get_catalog_page");
+      expect(catalogCalls[catalogCalls.length - 1]?.[1]).toMatchObject({ kind: "tracks", orderBy: "plays", profileId: "default" });
+    });
+  });
+
   it("shows a local query failure instead of a blank page", async () => {
     invokeMock.mockRejectedValue(new Error("fixture database failure"));
     renderLibrary();
