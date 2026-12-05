@@ -892,8 +892,51 @@ async fn check_database_integrity(
 ) -> Result<String, String> {
     let _permit = jobs.start(&job_id, "integrity-check").await?;
     let result = database::integrity_check(&database).await;
+    if result.as_deref() == Ok("ok") {
+        sqlx::query("INSERT INTO app_settings(key,value) VALUES('last-integrity-check',CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP")
+            .execute(&*database)
+            .await
+            .map_err(|error| error.to_string())?;
+    }
     jobs.finish(&job_id, &result.as_ref().map(|_| ()).map_err(Clone::clone));
     result
+}
+
+#[tauri::command]
+async fn get_profile_integrity_summary(
+    database: tauri::State<'_, sqlx::SqlitePool>,
+    profile_id: String,
+) -> Result<database::ProfileIntegritySummary, String> {
+    database::profile_integrity_summary(&database, &profile_id).await
+}
+
+#[tauri::command]
+async fn preview_profile_statistics_rebuild(
+    database: tauri::State<'_, sqlx::SqlitePool>,
+    profile_id: String,
+) -> Result<database::StatisticsRebuildPreview, String> {
+    database::preview_profile_statistics_rebuild(&database, &profile_id).await
+}
+
+#[tauri::command]
+async fn rebuild_profile_statistics(
+    database: tauri::State<'_, sqlx::SqlitePool>,
+    jobs: tauri::State<'_, jobs::JobManager>,
+    profile_id: String,
+    job_id: String,
+) -> Result<(), String> {
+    let _permit = jobs.start(&job_id, "statistics-rebuild").await?;
+    let result = database::rebuild_profile_statistics(&database, &profile_id).await;
+    jobs.finish(&job_id, &result.as_ref().map(|_| ()).map_err(Clone::clone));
+    result
+}
+
+#[tauri::command]
+async fn get_reconciliation_review(
+    database: tauri::State<'_, sqlx::SqlitePool>,
+    profile_id: String,
+) -> Result<Vec<database::ReconciliationReviewItem>, String> {
+    database::reconciliation_review(&database, &profile_id).await
 }
 
 #[tauri::command]
@@ -1234,6 +1277,10 @@ pub fn run() {
             ,get_app_settings,
             set_app_setting,
             check_database_integrity,
+            get_profile_integrity_summary,
+            preview_profile_statistics_rebuild,
+            rebuild_profile_statistics,
+            get_reconciliation_review,
             create_local_backup,
             restore_local_backup,
             list_local_profiles,

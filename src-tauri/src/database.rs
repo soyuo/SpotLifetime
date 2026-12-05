@@ -61,6 +61,7 @@ pub async fn write_app_setting(pool: &SqlitePool, key: &str, value: &str) -> Res
             | "spotify-client-id"
             | "spotify-live-tracking"
             | "close-to-tray"
+            | "last-integrity-check"
     ) {
         return Err("Unsupported application setting".into());
     }
@@ -78,6 +79,116 @@ pub async fn integrity_check(pool: &SqlitePool) -> Result<String, String> {
 
 #[derive(serde::Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
+pub struct ProfileIntegritySummary {
+    pub confirmed_records: i64,
+    pub estimated_records: i64,
+    pub reconciled_records: i64,
+    pub conflicted_records: i64,
+    pub suspected_duplicate_records: i64,
+    pub missing_title_records: i64,
+    pub unknown_media_records: i64,
+    pub first_listened: Option<String>,
+    pub last_listened: Option<String>,
+    pub database_size_bytes: i64,
+    pub integrity_result: String,
+    pub last_integrity_check: Option<String>,
+}
+
+#[derive(serde::Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct StatisticsRebuildPreview {
+    pub stream_records: i64,
+    pub confirmed_records: i64,
+    pub estimated_records: i64,
+}
+
+pub async fn preview_profile_statistics_rebuild(
+    pool: &SqlitePool,
+    profile_id: &str,
+) -> Result<StatisticsRebuildPreview, String> {
+    sqlx::query_as::<_, StatisticsRebuildPreview>(
+        "SELECT COUNT(*) AS stream_records, COALESCE(SUM(CASE WHEN status='CONFIRMED' THEN 1 ELSE 0 END),0) AS confirmed_records, COALESCE(SUM(CASE WHEN status='ESTIMATED' THEN 1 ELSE 0 END),0) AS estimated_records FROM streams WHERE profile_id=?",
+    )
+    .bind(profile_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|error| error.to_string())
+}
+
+pub async fn rebuild_profile_statistics(pool: &SqlitePool, profile_id: &str) -> Result<(), String> {
+    let mut tx = pool.begin().await.map_err(|error| error.to_string())?;
+    refresh_analytics_rollups_tx(&mut tx, profile_id).await?;
+    tx.commit().await.map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+#[derive(serde::Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct ReconciliationReviewItem {
+    pub outcome: String,
+    pub official_stream_id: i64,
+    pub estimated_stream_id: Option<i64>,
+    pub official_title: String,
+    pub estimated_title: Option<String>,
+    pub official_ended_at: String,
+    pub estimated_ended_at: Option<String>,
+}
+
+pub async fn reconciliation_review(
+    pool: &SqlitePool,
+    profile_id: &str,
+) -> Result<Vec<ReconciliationReviewItem>, String> {
+    sqlx::query_as("SELECT r.outcome,r.official_stream_id,r.estimated_stream_id,om.title AS official_title,em.title AS estimated_title,os.ended_at AS official_ended_at,es.ended_at AS estimated_ended_at FROM stream_reconciliations r JOIN streams os ON os.id=r.official_stream_id JOIN media_items om ON om.id=os.media_id LEFT JOIN streams es ON es.id=r.estimated_stream_id LEFT JOIN media_items em ON em.id=es.media_id WHERE r.profile_id=? AND r.outcome IN ('MATCHED','POSSIBLE_MATCH','CONFLICT','UNMATCHED') ORDER BY CASE r.outcome WHEN 'CONFLICT' THEN 0 WHEN 'POSSIBLE_MATCH' THEN 1 WHEN 'UNMATCHED' THEN 2 ELSE 3 END,r.created_at DESC,r.id DESC LIMIT 100")
+        .bind(profile_id).fetch_all(pool).await.map_err(|error| error.to_string())
+}
+
+pub async fn profile_integrity_summary(
+    pool: &SqlitePool,
+    profile_id: &str,
+) -> Result<ProfileIntegritySummary, String> {
+    let row = sqlx::query_as::<_, (i64, i64, i64, i64, i64, i64, i64, Option<String>, Option<String>)>(
+        "SELECT COALESCE(SUM(status='CONFIRMED'),0),COALESCE(SUM(status='ESTIMATED'),0),COALESCE(SUM(status='RECONCILED'),0),COALESCE(SUM(status='CONFLICTED'),0),COALESCE(SUM(CASE WHEN title IS NULL OR trim(title)='' THEN 1 ELSE 0 END),0),COALESCE(SUM(CASE WHEN media_type='UNKNOWN' THEN 1 ELSE 0 END),0),COUNT(*),MIN(ended_at),MAX(ended_at) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=?",
+    )
+    .bind(profile_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|error| error.to_string())?;
+    let suspected_duplicate_records: i64 = sqlx::query_scalar(
+        "SELECT COALESCE(SUM(duplicate_count-1),0) FROM (SELECT COUNT(*) AS duplicate_count FROM streams WHERE profile_id=? GROUP BY fingerprint HAVING COUNT(*)>1)",
+    )
+    .bind(profile_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|error| error.to_string())?;
+    let (page_count, page_size): (i64, i64) = sqlx::query_as("SELECT (SELECT page_count FROM pragma_page_count),(SELECT page_size FROM pragma_page_size)")
+        .fetch_one(pool)
+        .await
+        .map_err(|error| error.to_string())?;
+    let integrity_result = integrity_check(pool).await?;
+    let last_integrity_check = sqlx::query_scalar::<_, String>(
+        "SELECT value FROM app_settings WHERE key='last-integrity-check'",
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(|error| error.to_string())?;
+    Ok(ProfileIntegritySummary {
+        confirmed_records: row.0,
+        estimated_records: row.1,
+        reconciled_records: row.2,
+        conflicted_records: row.3,
+        suspected_duplicate_records,
+        missing_title_records: row.4,
+        unknown_media_records: row.5,
+        first_listened: row.7,
+        last_listened: row.8,
+        database_size_bytes: page_count.saturating_mul(page_size),
+        integrity_result,
+        last_integrity_check,
+    })
+}
+
+#[derive(serde::Serialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
 pub struct LocalProfile {
     pub id: String,
     pub name: String,
@@ -90,7 +201,13 @@ pub struct ManagedImport {
     pub filename: String,
     pub imported_at: String,
     pub record_count: i64,
+    pub total_count: i64,
+    pub inserted_count: i64,
+    pub duplicate_count: i64,
     pub error_count: i64,
+    pub reconciled_count: i64,
+    pub status: String,
+    pub error_details: Option<String>,
 }
 
 #[derive(serde::Serialize, sqlx::FromRow)]
@@ -194,7 +311,7 @@ pub async fn list_imports(
     pool: &SqlitePool,
     profile_id: &str,
 ) -> Result<Vec<ManagedImport>, String> {
-    sqlx::query_as("SELECT i.id,ifile.filename,COALESCE(i.completed_at,i.started_at) AS imported_at,ifile.processed_count AS record_count,i.error_count FROM imports i JOIN import_files ifile ON ifile.import_id=i.id WHERE i.profile_id=? ORDER BY i.started_at DESC,ifile.filename")
+    sqlx::query_as("SELECT i.id,ifile.filename,COALESCE(i.completed_at,i.started_at) AS imported_at,ifile.processed_count AS record_count,i.total_count,i.inserted_count,i.duplicate_count,i.error_count,i.reconciled_count,i.status,(SELECT group_concat(e.message, '; ') FROM import_errors e WHERE e.import_id=i.id AND e.import_file_id=ifile.id) AS error_details FROM imports i JOIN import_files ifile ON ifile.import_id=i.id WHERE i.profile_id=? ORDER BY i.started_at DESC,ifile.filename")
         .bind(profile_id).fetch_all(pool).await.map_err(|e| e.to_string())
 }
 
@@ -2355,6 +2472,9 @@ mod tests {
         write_app_setting(&pool, "close-to-tray", "true")
             .await
             .unwrap();
+        write_app_setting(&pool, "last-integrity-check", "2026-12-05 12:00:00")
+            .await
+            .unwrap();
         let settings = read_app_settings(&pool).await.unwrap();
         assert_eq!(settings.theme, "light");
         assert_eq!(settings.language, "ko");
@@ -2370,6 +2490,131 @@ mod tests {
     async fn integrity_check_reports_healthy_database() {
         let pool = memory_db().await;
         assert_eq!(integrity_check(&pool).await.unwrap(), "ok");
+    }
+
+    #[tokio::test]
+    async fn profile_integrity_summary_separates_statuses_and_reports_data_quality() {
+        let pool = memory_db().await;
+        migrate(&pool).await.unwrap();
+        sqlx::query("INSERT INTO profiles(id,name) VALUES('p','Profile'),('other','Other')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        write_app_setting(&pool, "last-integrity-check", "2026-12-05 12:00:00")
+            .await
+            .unwrap();
+        let known: i64 = sqlx::query_scalar("INSERT INTO media_items(identity_key,media_type,title) VALUES('known','MUSIC','Known') RETURNING id")
+            .fetch_one(&pool).await.unwrap();
+        let unknown: i64 = sqlx::query_scalar("INSERT INTO media_items(identity_key,media_type,title) VALUES('unknown','UNKNOWN','') RETURNING id")
+            .fetch_one(&pool).await.unwrap();
+        sqlx::query("INSERT INTO streams(profile_id,media_id,ended_at,ms_played,source,status,fingerprint) VALUES('p',?,'2025-01-01T00:00:00Z',60000,'SPOTIFY_EXTENDED_EXPORT','CONFIRMED','dup'),('p',?,'2025-01-02T00:00:00Z',30000,'LIVE_TRACKER','ESTIMATED','est'),('p',?,'2025-01-03T00:00:00Z',60000,'SPOTIFY_EXTENDED_EXPORT','RECONCILED','rec'),('p',?,'2025-01-04T00:00:00Z',0,'SPOTIFY_EXTENDED_EXPORT','CONFLICTED','conf'),('p',?,'2025-01-05T00:00:00Z',60000,'SPOTIFY_EXTENDED_EXPORT','CONFIRMED','dup')")
+            .bind(known).bind(known).bind(known).bind(known).bind(unknown).execute(&pool).await.unwrap();
+        let summary = profile_integrity_summary(&pool, "p").await.unwrap();
+        assert_eq!(
+            (
+                summary.confirmed_records,
+                summary.estimated_records,
+                summary.reconciled_records,
+                summary.conflicted_records
+            ),
+            (2, 1, 1, 1)
+        );
+        assert_eq!(summary.suspected_duplicate_records, 1);
+        assert_eq!(summary.missing_title_records, 1);
+        assert_eq!(summary.unknown_media_records, 1);
+        assert_eq!(
+            summary.first_listened.as_deref(),
+            Some("2025-01-01T00:00:00Z")
+        );
+        assert_eq!(
+            summary.last_listened.as_deref(),
+            Some("2025-01-05T00:00:00Z")
+        );
+        assert!(summary.database_size_bytes > 0);
+        assert_eq!(summary.integrity_result, "ok");
+        assert_eq!(
+            summary.last_integrity_check.as_deref(),
+            Some("2026-12-05 12:00:00")
+        );
+        let preview = preview_profile_statistics_rebuild(&pool, "p")
+            .await
+            .unwrap();
+        assert_eq!(
+            (
+                preview.stream_records,
+                preview.confirmed_records,
+                preview.estimated_records
+            ),
+            (5, 2, 1)
+        );
+        sqlx::query("DELETE FROM profile_media_stats WHERE profile_id='p'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        rebuild_profile_statistics(&pool, "p").await.unwrap();
+        let rebuilt: i64 =
+            sqlx::query_scalar("SELECT SUM(plays) FROM profile_media_stats WHERE profile_id='p'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        let expected: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id='p' AND s.status='CONFIRMED' AND m.media_type='MUSIC'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(rebuilt, expected);
+    }
+
+    #[tokio::test]
+    async fn reconciliation_review_is_profile_scoped_and_prioritizes_conflicts() {
+        let pool = memory_db().await;
+        migrate(&pool).await.unwrap();
+        sqlx::query("INSERT INTO profiles(id,name) VALUES('p','Profile'),('other','Other')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let media: i64 = sqlx::query_scalar("INSERT INTO media_items(identity_key,media_type,title) VALUES('review','MUSIC','Review track') RETURNING id")
+            .fetch_one(&pool).await.unwrap();
+        let official: i64 = sqlx::query_scalar("INSERT INTO streams(profile_id,media_id,ended_at,ms_played,source,status,fingerprint) VALUES('p',?,'2025-01-01T00:00:00Z',60000,'SPOTIFY_EXTENDED_EXPORT','CONFIRMED','official') RETURNING id")
+            .bind(media).fetch_one(&pool).await.unwrap();
+        let other: i64 = sqlx::query_scalar("INSERT INTO streams(profile_id,media_id,ended_at,ms_played,source,status,fingerprint) VALUES('other',?,'2025-01-01T00:00:00Z',60000,'SPOTIFY_EXTENDED_EXPORT','CONFIRMED','other') RETURNING id")
+            .bind(media).fetch_one(&pool).await.unwrap();
+        let matched: i64 = sqlx::query_scalar("INSERT INTO streams(profile_id,media_id,ended_at,ms_played,source,status,fingerprint) VALUES('p',?,'2025-01-02T00:00:00Z',60000,'SPOTIFY_EXTENDED_EXPORT','CONFIRMED','matched') RETURNING id")
+            .bind(media).fetch_one(&pool).await.unwrap();
+        sqlx::query("INSERT INTO stream_reconciliations(profile_id,official_stream_id,outcome) VALUES('p',?,'UNMATCHED'),('p',?,'MATCHED'),('other',?,'CONFLICT')")
+            .bind(official).bind(matched).bind(other).execute(&pool).await.unwrap();
+        let rows = reconciliation_review(&pool, "p").await.unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].outcome, "UNMATCHED");
+        assert_eq!(rows[1].outcome, "MATCHED");
+        assert_eq!(rows[0].official_title, "Review track");
+    }
+
+    #[tokio::test]
+    async fn import_history_lists_counts_status_and_file_errors() {
+        let pool = memory_db().await;
+        migrate(&pool).await.unwrap();
+        create_profile(&pool, "p", "Profile").await.unwrap();
+        sqlx::query("INSERT INTO imports(id,profile_id,source,total_count,inserted_count,duplicate_count,error_count,reconciled_count,status) VALUES('i','p','SPOTIFY_EXTENDED_EXPORT',4,2,1,1,0,'PARTIALLY_COMPLETED')")
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO import_files(id,import_id,filename,sha256,file_size,processed_count,status) VALUES('f','i','history.json','hash',100,3,'PARTIALLY_COMPLETED')")
+            .execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO import_errors(import_id,import_file_id,record_index,error_code,message) VALUES('i','f',3,'INVALID_ROW','Missing timestamp')")
+            .execute(&pool).await.unwrap();
+
+        let rows = list_imports(&pool, "p").await.unwrap();
+        assert_eq!(rows.len(), 1);
+        let row = &rows[0];
+        assert_eq!(row.status, "PARTIALLY_COMPLETED");
+        assert_eq!(
+            (
+                row.total_count,
+                row.inserted_count,
+                row.duplicate_count,
+                row.error_count
+            ),
+            (4, 2, 1, 1)
+        );
+        assert_eq!(row.error_details.as_deref(), Some("Missing timestamp"));
     }
 
     #[tokio::test]
