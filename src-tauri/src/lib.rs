@@ -734,7 +734,11 @@ pub fn run() {
                 }
             }
             tauri::async_runtime::block_on(sqlx::query("INSERT OR IGNORE INTO profiles(id,name) VALUES('default','My listening history')").execute(&database))?;
+            let library_index_pool = database.clone();
             app.manage(database);
+            tauri::async_runtime::spawn(async move {
+                let _ = database::ensure_library_index(&library_index_pool).await;
+            });
             app.manage(managed_database_path);
             Ok(())
         })

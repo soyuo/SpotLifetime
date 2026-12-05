@@ -956,6 +956,18 @@ pub async fn history_page(
     .map_err(|error| error.to_string())
 }
 
+pub async fn ensure_library_index(pool: &SqlitePool) -> Result<(), String> {
+    sqlx::query("CREATE INDEX IF NOT EXISTS streams_profile_confirmed_media_idx ON streams(profile_id,media_id,ms_played) WHERE status='CONFIRMED'")
+        .execute(pool)
+        .await
+        .map_err(|error| error.to_string())?;
+    sqlx::query("INSERT OR IGNORE INTO schema_migrations(version) VALUES (6)")
+        .execute(pool)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
 pub async fn search_library(
     pool: &SqlitePool,
     profile_id: &str,
@@ -972,6 +984,7 @@ pub async fn search_library(
         _ => return Err("Unsupported library sort order".to_owned()),
     };
     if kind == "tracks" {
+        ensure_library_index(pool).await?;
         let sql = if search.is_empty() {
             format!(
                 "WITH media_totals AS MATERIALIZED (SELECT s.media_id,COUNT(*) AS plays,COALESCE(SUM(s.ms_played),0) AS listening_ms FROM streams s WHERE s.profile_id=? AND s.status='CONFIRMED' GROUP BY s.media_id) SELECT m.id AS id,m.title AS title,media_totals.plays AS plays,media_totals.listening_ms AS listening_ms FROM media_totals JOIN media_items m ON m.id=media_totals.media_id WHERE m.media_type='MUSIC' ORDER BY {sort} LIMIT ? OFFSET ?"
@@ -1186,14 +1199,6 @@ async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::Error> {
             .execute(&mut *tx)
             .await?;
         sqlx::query("INSERT INTO schema_migrations(version) VALUES (5)")
-            .execute(&mut *tx)
-            .await?;
-    }
-    if version < 6 {
-        sqlx::query("CREATE INDEX streams_profile_confirmed_media_idx ON streams(profile_id,media_id,ms_played) WHERE status='CONFIRMED'")
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("INSERT INTO schema_migrations(version) VALUES (6)")
             .execute(&mut *tx)
             .await?;
     }
@@ -1585,6 +1590,28 @@ mod tests {
         let invalid_stream = sqlx::query("INSERT INTO streams(profile_id,media_id,ended_at,ms_played,source,status,fingerprint) VALUES ('missing',999,'2025-01-01T00:00:00Z',-1,'SPOTIFY_BASIC_EXPORT','CONFIRMED','x')")
             .execute(&pool).await;
         assert!(invalid_stream.is_err());
+    }
+
+    #[tokio::test]
+    async fn library_index_build_is_idempotent_and_versioned() {
+        let pool = memory_db().await;
+        migrate(&pool).await.unwrap();
+        ensure_library_index(&pool).await.unwrap();
+        ensure_library_index(&pool).await.unwrap();
+
+        let index_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type='index' AND name='streams_profile_confirmed_media_idx'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let version: i64 = sqlx::query_scalar("SELECT MAX(version) FROM schema_migrations")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+        assert_eq!(index_count, 1);
+        assert_eq!(version, 6);
     }
 
     #[tokio::test]
