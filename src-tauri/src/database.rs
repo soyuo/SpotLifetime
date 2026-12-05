@@ -1373,6 +1373,7 @@ pub struct HistoryEntry {
     pub offline: Option<bool>,
     pub source: String,
     pub status: String,
+    pub reconciliation: Option<String>,
 }
 
 pub async fn history_page(
@@ -1393,7 +1394,7 @@ pub async fn history_page(
 ) -> Result<Vec<HistoryEntry>, String> {
     let order = if newest_first { "DESC" } else { "ASC" };
     let sql = format!(
-        "SELECT s.id,s.ended_at,m.title,a.name,s.ms_played,s.platform,s.skipped,s.shuffle,s.offline,COALESCE((SELECT group_concat(DISTINCT i.source) FROM stream_imports si JOIN import_files f ON f.id=si.import_file_id JOIN imports i ON i.id=f.import_id WHERE si.stream_id=s.id),s.source),s.status FROM streams s JOIN media_items m ON m.id=s.media_id LEFT JOIN media_artists ma ON ma.media_id=m.id AND ma.is_primary=1 LEFT JOIN artists a ON a.id=ma.artist_id WHERE s.profile_id=? AND s.status IN ('CONFIRMED','ESTIMATED','RECONCILED') AND m.media_type='MUSIC' AND (?='' OR m.title LIKE ? OR COALESCE(a.name,'') LIKE ?) AND (? IS NULL OR s.platform=?) AND (? IS NULL OR EXISTS(SELECT 1 FROM stream_imports si JOIN import_files f ON f.id=si.import_file_id JOIN imports i ON i.id=f.import_id WHERE si.stream_id=s.id AND i.source=?) OR s.source=? ) AND (? IS NULL OR s.status=?) AND (? IS NULL OR s.skipped=?) AND (? IS NULL OR s.shuffle=?) AND (? IS NULL OR s.offline=?) AND (? IS NULL OR s.ended_at>=?) AND (? IS NULL OR s.ended_at<?) ORDER BY s.ended_at {order},s.id {order} LIMIT ? OFFSET ?"
+        "SELECT s.id,s.ended_at,m.title,a.name,s.ms_played,s.platform,s.skipped,s.shuffle,s.offline,COALESCE((SELECT group_concat(DISTINCT i.source) FROM stream_imports si JOIN import_files f ON f.id=si.import_file_id JOIN imports i ON i.id=f.import_id WHERE si.stream_id=s.id),s.source),s.status,(SELECT outcome FROM stream_reconciliations r WHERE r.official_stream_id=s.id OR r.estimated_stream_id=s.id ORDER BY r.id DESC LIMIT 1) FROM streams s JOIN media_items m ON m.id=s.media_id LEFT JOIN media_artists ma ON ma.media_id=m.id AND ma.is_primary=1 LEFT JOIN artists a ON a.id=ma.artist_id WHERE s.profile_id=? AND s.status IN ('CONFIRMED','ESTIMATED','RECONCILED') AND m.media_type='MUSIC' AND (?='' OR m.title LIKE ? OR COALESCE(a.name,'') LIKE ?) AND (? IS NULL OR s.platform=?) AND (? IS NULL OR EXISTS(SELECT 1 FROM stream_imports si JOIN import_files f ON f.id=si.import_file_id JOIN imports i ON i.id=f.import_id WHERE si.stream_id=s.id AND i.source=?) OR s.source=? ) AND (? IS NULL OR s.status=?) AND (? IS NULL OR s.skipped=?) AND (? IS NULL OR s.shuffle=?) AND (? IS NULL OR s.offline=?) AND (? IS NULL OR s.ended_at>=?) AND (? IS NULL OR s.ended_at<?) ORDER BY s.ended_at {order},s.id {order} LIMIT ? OFFSET ?"
     );
     sqlx::query_as::<
         _,
@@ -1409,6 +1410,7 @@ pub async fn history_page(
             Option<bool>,
             String,
             String,
+            Option<String>,
         ),
     >(&sql)
     .bind(profile_id)
@@ -1451,6 +1453,7 @@ pub async fn history_page(
                     offline,
                     source,
                     status,
+                    reconciliation,
                 )| HistoryEntry {
                     stream_id,
                     ended_at,
@@ -1463,6 +1466,7 @@ pub async fn history_page(
                     offline,
                     source,
                     status,
+                    reconciliation,
                 },
             )
             .collect()
@@ -3131,6 +3135,30 @@ mod tests {
             (playback_flags[0].shuffle, playback_flags[0].offline),
             (Some(true), Some(false))
         );
+        sqlx::query("INSERT INTO stream_reconciliations(profile_id,official_stream_id,outcome) VALUES('p',?,'MATCHED')")
+            .bind(playback_flags[0].stream_id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let reconciled = history_page(
+            &pool,
+            "p",
+            "Amber",
+            Some("Android"),
+            None,
+            Some("CONFIRMED"),
+            Some(true),
+            Some(true),
+            Some(false),
+            Some("2024-01-01T00:00:00Z"),
+            Some("2024-01-03T00:00:00Z"),
+            true,
+            20,
+            0,
+        )
+        .await
+        .unwrap();
+        assert_eq!(reconciled[0].reconciliation.as_deref(), Some("MATCHED"));
         assert!(
             history_page(
                 &pool, "p", "missing", None, None, None, None, None, None, None, None, true, 100, 0

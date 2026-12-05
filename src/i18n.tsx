@@ -315,6 +315,8 @@ Object.assign(korean, {
   "Estimated live": "실시간 추정",
   "Last imported": "마지막 가져오기",
   "Export is available in Data Management": "데이터 관리에서 내보내기를 진행합니다",
+  "Reconciliation": "\uc7ac\uc870\uc815",
+  "No reconciliation record": "\uc7ac\uc870\uc815 \uae30\ub85d \uc5c6\uc74c",
   "Grid": "\uadf8\ub9ac\ub4dc",
   "List": "\ubaa9\ub85d",
 });
