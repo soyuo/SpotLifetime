@@ -206,7 +206,7 @@ function App() {
       }
       if (!cancelled) timer = window.setTimeout(poll, delay);
     };
-    void invoke("recover_spotify_recent_plays", { clientId: spotifyClientId.trim(), profileId: localStorage.getItem("active-profile-id") ?? "default" }).catch(error => setStatus(String(error))).finally(() => { if (!cancelled) void poll(); });
+    void invoke("recover_spotify_recent_plays", { clientId: spotifyClientId.trim(), profileId: localStorage.getItem("active-profile-id") ?? "default" }).then(() => invoke("enrich_spotify_artists", { clientId: spotifyClientId.trim() })).catch(error => setStatus(String(error))).finally(() => { if (!cancelled) void poll(); });
     return () => { cancelled = true; window.clearTimeout(timer); };
   }, [trackingEnabled, spotifyClientId]);
 
