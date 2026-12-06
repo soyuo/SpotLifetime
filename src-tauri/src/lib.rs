@@ -807,6 +807,17 @@ async fn disconnect_spotify(
 }
 
 #[tauri::command]
+async fn enrich_spotify_artists(
+    client_id: String,
+    database: tauri::State<'_, sqlx::SqlitePool>,
+) -> Result<usize, String> {
+    let missing = database::artists_without_images(&database, 20).await?;
+    let images = spotify_auth::artist_images(&client_id, &missing).await?;
+    database::save_artist_images(&database, &images).await?;
+    Ok(images.len())
+}
+
+#[tauri::command]
 async fn recover_spotify_recent_plays(
     client_id: String,
     profile_id: String,
@@ -1708,7 +1719,8 @@ pub fn run() {
             connect_spotify,
             disconnect_spotify,
             get_spotify_playback,
-            recover_spotify_recent_plays
+            recover_spotify_recent_plays,
+            enrich_spotify_artists
             ,get_app_settings,
             automatic_backup::get_automatic_backup_status,
             automatic_backup::configure_automatic_backups,

@@ -605,6 +605,33 @@ pub async fn save_album_metadata(
     Ok(())
 }
 
+pub async fn artists_without_images(
+    pool: &SqlitePool,
+    limit: i64,
+) -> Result<Vec<(i64, String)>, String> {
+    sqlx::query_as("SELECT id,name FROM artists WHERE image_path IS NULL ORDER BY id LIMIT ?")
+        .bind(limit)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+pub async fn save_artist_images(
+    pool: &SqlitePool,
+    images: &[(i64, Option<String>)],
+) -> Result<(), String> {
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    for (id, url) in images {
+        sqlx::query("UPDATE artists SET image_path=? WHERE id=?")
+            .bind(url.as_deref().unwrap_or(""))
+            .bind(id)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    tx.commit().await.map_err(|e| e.to_string())
+}
+
 pub async fn record_recent_plays(
     pool: &SqlitePool,
     profile_id: &str,
@@ -2072,7 +2099,7 @@ pub async fn catalog_page(
                 "SELECT m.id,m.title,stats.plays,stats.listening_ms,al.name,(SELECT group_concat(a.name, ', ') FROM media_artists ma JOIN artists a ON a.id=ma.artist_id WHERE ma.media_id=m.id ORDER BY ma.credit_order),stats.listening_ms/NULLIF(stats.plays,0),stats.skipped*100/NULLIF(stats.plays,0),stats.first_played,stats.last_played,stats.listening_days,m.spotify_uri,NULL,al.image_path FROM profile_media_stats stats JOIN media_items m ON m.id=stats.media_id LEFT JOIN albums al ON al.id=m.album_id WHERE stats.profile_id=? AND m.media_type='MUSIC' AND m.title LIKE ? ORDER BY {sort} LIMIT ? OFFSET ?"
             ),
             "artists" => format!(
-                "SELECT a.id,a.name,SUM(stats.plays),SUM(stats.listening_ms),NULL,NULL,SUM(stats.listening_ms)/NULLIF(SUM(stats.plays),0),SUM(stats.skipped)*100/NULLIF(SUM(stats.plays),0),MIN(stats.first_played),MAX(stats.last_played),NULL,NULL,NULL,NULL FROM profile_media_stats stats JOIN media_artists ma ON ma.media_id=stats.media_id JOIN artists a ON a.id=ma.artist_id WHERE stats.profile_id=? AND a.name LIKE ? GROUP BY a.id,a.name ORDER BY {sort} LIMIT ? OFFSET ?"
+                "SELECT a.id,a.name,SUM(stats.plays),SUM(stats.listening_ms),NULL,NULL,SUM(stats.listening_ms)/NULLIF(SUM(stats.plays),0),SUM(stats.skipped)*100/NULLIF(SUM(stats.plays),0),MIN(stats.first_played),MAX(stats.last_played),NULL,NULL,NULL,a.image_path FROM profile_media_stats stats JOIN media_artists ma ON ma.media_id=stats.media_id JOIN artists a ON a.id=ma.artist_id WHERE stats.profile_id=? AND a.name LIKE ? GROUP BY a.id,a.name ORDER BY {sort} LIMIT ? OFFSET ?"
             ),
             _ => format!(
                 "SELECT a.id,a.name,SUM(stats.plays),SUM(stats.listening_ms),NULL,NULL,SUM(stats.listening_ms)/NULLIF(SUM(stats.plays),0),SUM(stats.skipped)*100/NULLIF(SUM(stats.plays),0),MIN(stats.first_played),MAX(stats.last_played),NULL,NULL,a.album_type,a.image_path FROM profile_media_stats stats JOIN media_items m ON m.id=stats.media_id JOIN albums a ON a.id=m.album_id WHERE stats.profile_id=? AND a.name LIKE ? GROUP BY a.id,a.name ORDER BY {sort} LIMIT ? OFFSET ?"
@@ -2139,7 +2166,7 @@ pub async fn catalog_page(
                 "NULL"
             },
             if kind == "artists" {
-                "NULL"
+                "MAX(a.image_path)"
             } else {
                 "MAX(al.image_path)"
             }
@@ -3489,6 +3516,40 @@ mod tests {
             .await
             .unwrap();
         assert_eq!((imports, files, streams), (0, 0, 0));
+    }
+
+    #[tokio::test]
+    async fn artist_images_are_saved_once_and_shown_in_the_catalog() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        migrate(&pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO artists(name,normalized_name) VALUES('Artist','artist'),('Other','other')",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let missing = artists_without_images(&pool, 10).await.unwrap();
+        assert_eq!(missing.len(), 2);
+        save_artist_images(
+            &pool,
+            &[
+                (missing[0].0, Some("https://i.scdn.co/image/a".into())),
+                (missing[1].0, None),
+            ],
+        )
+        .await
+        .unwrap();
+        assert!(artists_without_images(&pool, 10).await.unwrap().is_empty());
+        let image: String =
+            sqlx::query_scalar("SELECT image_path FROM artists WHERE name='Artist'")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(image, "https://i.scdn.co/image/a");
     }
 
     #[tokio::test]
