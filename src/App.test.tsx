@@ -51,6 +51,22 @@ describe("onboarding appearance", () => {
     expect(invokeMock).toHaveBeenCalledWith("set_app_setting", { key: "theme", value: "light" });
   });
 
+  it("shows the current language and changes it only after an option is selected", async () => {
+    const user = userEvent.setup();
+    render(<App />);
+
+    const language = await screen.findByRole("combobox", { name: "Language" });
+    if (!(language instanceof HTMLSelectElement)) throw new Error("Language control must be a select element");
+    expect(language.value).toBe("en");
+    await user.click(language);
+    expect(language.value).toBe("en");
+    await user.selectOptions(language, "ko");
+
+    expect(language.value).toBe("ko");
+    expect(localStorage.getItem("language")).toBe("ko");
+    expect(invokeMock).toHaveBeenCalledWith("set_app_setting", { key: "language", value: "ko" });
+  });
+
   it("has no automated axe violations on the welcome screen", async () => {
     render(<App />);
     const results = await auditDom();
