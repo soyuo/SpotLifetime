@@ -52,3 +52,7 @@ Automated axe coverage also includes the Library History route with its empty st
 ### Settings route viewport and keyboard check (2026-12-06)
 
 In Edge, the Settings route was measured at a 320 CSS-pixel viewport: `window.innerWidth`, document width, and body width were all 320px, with no inspected element extending beyond the viewport. A Tab pass reached the eight sidebar route buttons in sequence; each focused button had a computed `outline-style: solid`. This browser preview does not exercise native Tauri dialogs or establish spoken screen-reader output, and it is not a full route-by-route reflow or browser zoom audit.
+
+### Real-browser axe run with color contrast enabled (2026-12-07)
+
+axe-core 4.x (WCAG 2 A/AA and 2.1 AA rules) was run in headless Edge, with CSS applied and color contrast enabled, against the Library shell in dark and light themes. Routes covered: Overview, Tracks, Artists, Albums, Analytics, History, Replay, Data Management, Settings and the Appearance section, using mocked local data at a 1440x900 viewport. Two light-theme contrast failures were found and fixed: the status-bar `Connect Spotify` button (3.59:1, now uses the accent foreground token) and the artist card rank (3.83:1, now uses the primary text color). After the fix, no color-contrast violations remained on these routes. Page-title and `lang` findings came from the test harness page, not the app shell. This run used the default accent only, did not cover Korean, dialogs, hover/focus states or the other accent colors, and does not establish WCAG AA conformance.
