@@ -16,6 +16,7 @@ const { invokeMock, isTauriMock } = vi.hoisted(() => ({
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock, isTauri: isTauriMock }));
 vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn(), open: vi.fn() }));
+vi.mock("@tauri-apps/api/app", () => ({ getVersion: () => Promise.resolve("9.9.9") }));
 vi.mock("./UpdaterSettings", () => ({ UpdaterSettings: () => null }));
 
 function renderLibrary(language: AppLanguage = "en", playback: { trackerState?: string; nowPlaying?: string } = {}, setPreference = vi.fn()) {
@@ -221,6 +222,20 @@ describe("library workflows", () => {
     await user.click(within(document.querySelector('[data-settings-section="spotify"]') as HTMLElement).getByRole("button", { name: "Connect Spotify" }));
     expect(spotify.setTrackingEnabled).toHaveBeenCalledWith(true);
     expect(spotify.connect).toHaveBeenCalled();
+  });
+
+  it("shows the database location and app version in Settings", async () => {
+    const user = userEvent.setup();
+    isTauriMock.mockReturnValue(true);
+    invokeMock.mockImplementation((command: string) => Promise.resolve(command === "get_desktop_settings" ? { closeToTray: false, launchOnStartup: false } : command === "get_database_location" ? "C:\data\spotlifetime.sqlite" : []));
+    renderLibrary();
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    await user.type(screen.getByRole("combobox", { name: "Search everything" }), "Appearance");
+    await user.click(await screen.findByRole("option"));
+    await user.click(await screen.findByRole("button", { name: "Privacy & Storage" }));
+    expect(await screen.findByText("C:\data\spotlifetime.sqlite")).toBeTruthy();
+    await user.click(screen.getByRole("button", { name: "About" }));
+    expect(await screen.findByText("Version 9.9.9")).toBeTruthy();
   });
 
   it.each([

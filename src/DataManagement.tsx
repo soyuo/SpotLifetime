@@ -11,6 +11,7 @@ import { accentColors, dashboardCards, defaultAppearance, type AppearancePrefere
 import { useDialogFocus } from "./useDialogFocus";
 import { usePreferences } from "./preferences";
 import { useSpotify } from "./spotify";
+import { getVersion } from "@tauri-apps/api/app";
 
 type Profile = { id: string; name: string };
 type ImportFile = { id: string; filename: string; importedAt: string; recordCount: number; totalCount: number; insertedCount: number; duplicateCount: number; errorCount: number; reconciledCount: number; status: string; errorDetails: string | null };
@@ -30,16 +31,18 @@ type ReconciliationItem = {
 type ReconciliationPreview = { profileId: string; officialStreamId: number; estimatedStreamId: number; outcome: string; confirmedBefore: number; estimatedBefore: number; reconciledBefore: number; confirmedAfter: number; estimatedAfter: number; reconciledAfter: number };
 type DuplicateCluster = { profileId: string; fingerprint: string; occurrenceCount: number; firstSeen: string; lastSeen: string; sources: string; provenance: string };
 
-const settingsSections = ["general", "appearance", "spotify", "statistics", "tracking"] as const;
+const settingsSections = ["general", "appearance", "spotify", "statistics", "tracking", "privacy", "about"] as const;
 type SettingsSection = (typeof settingsSections)[number];
-const settingsSectionLabels: Record<SettingsSection, string> = { general: "General", appearance: "Appearance", spotify: "Spotify Connection", statistics: "Statistics", tracking: "Live Tracking" };
+const settingsSectionLabels: Record<SettingsSection, string> = { general: "General", appearance: "Appearance", spotify: "Spotify Connection", statistics: "Statistics", tracking: "Live Tracking", privacy: "Privacy & Storage", about: "About" };
 
 export default function DataManagement({ profileId, onProfileChange, theme, appearanceOptions, onAppearanceChange, onThemeChange, page, globalAction = null, settingsSection = null, onGlobalActionHandled }: { page: "data" | "settings"; profileId: string; onProfileChange: (id: string) => void; theme: AppearanceTheme; appearanceOptions: AppearancePreferences; onAppearanceChange: (theme: AppearancePreferences) => void; onThemeChange: (theme: AppearanceTheme) => void; globalAction?: { id: string; action: "import" | "export" } | null; settingsSection?: "appearance" | null; onGlobalActionHandled?: () => void }) {
   const { language, changeLanguage, t } = useI18n();
   const { timeFormat, listeningUnit, setPreference } = usePreferences();
   const spotify = useSpotify();
-  const client = useQueryClient();
   const [section, setSection] = useState<SettingsSection>("general");
+  const databaseLocation = useQuery({ queryKey: ["database-location"], queryFn: () => invoke<string>("get_database_location"), enabled: isTauri() && section === "privacy" });
+  const appVersion = useQuery({ queryKey: ["app-version"], queryFn: getVersion, enabled: isTauri() && section === "about" });
+  const client = useQueryClient();
   const profiles = useQuery({ queryKey: ["local-profiles"], queryFn: () => isTauri() ? invoke<Profile[]>("list_local_profiles") : Promise.reject(new Error(t("Open SpotLifetime to manage local data."))) });
   const imports = useQuery({ queryKey: ["profile-imports", profileId], queryFn: () => invoke<ImportFile[]>("list_profile_imports", { profileId }), enabled: isTauri() });
   const integrity = useQuery({ queryKey: ["profile-integrity", profileId], queryFn: () => invoke<IntegritySummary>("get_profile_integrity_summary", { profileId }), enabled: isTauri() });
@@ -288,6 +291,13 @@ export default function DataManagement({ profileId, onProfileChange, theme, appe
       <label className="desktop-setting-row"><span><strong>{t("Enable optional 30-second playback tracking")}</strong><small>{t("Captured intervals are marked estimated and are excluded from confirmed listening totals.")}</small></span><input type="checkbox" checked={spotify.trackingEnabled} onChange={event => spotify.setTrackingEnabled(event.target.checked)} /></label>
       <div className="spotify-actions"><button type="button" onClick={spotify.connect} disabled={spotify.busy}>{spotify.busy ? t("Waiting for authorization…") : t("Connect Spotify")}</button><button type="button" onClick={spotify.disconnect}>{t("Disconnect")}</button></div>
       {spotify.message && <p role="status">{spotify.message}</p>}
+    </div>}
+    {section === "privacy" && <div className="management-card" data-settings-section="privacy"><h2>{t("Privacy & Storage")}</h2>
+      <p>{t("Your listening data stays on this device. SpotLifetime does not upload it anywhere.")}</p>
+      <div className="desktop-setting-row"><span><strong>{t("Database location")}</strong><small>{databaseLocation.data ?? "…"}</small></span></div>
+    </div>}
+    {section === "about" && <div className="management-card" data-settings-section="about"><h2>{t("About")}</h2>
+      <div className="desktop-setting-row"><span><strong>SpotLifetime</strong><small>{t("Version")} {appVersion.data ?? "…"}</small></span></div>
     </div>}
     {section === "statistics" && <div className="management-card" data-settings-section="statistics"><h2>{t("Statistics")}</h2>
       <div className="desktop-setting-row"><span><strong>{t("Time format")}</strong><small>{t("Choose how clock times are shown.")}</small></span><div className="segmented" role="group" aria-label={t("Time format")}>{["12h", "24h"].map(value => <button key={value} type="button" aria-pressed={timeFormat === value} onClick={() => setPreference("time-format", value)}>{value}</button>)}</div></div>

@@ -1044,6 +1044,11 @@ async fn get_app_settings(
 }
 
 #[tauri::command]
+fn get_database_location(database_path: tauri::State<'_, std::path::PathBuf>) -> String {
+    database_path.to_string_lossy().into_owned()
+}
+
+#[tauri::command]
 async fn create_local_backup(
     path: String,
     profile_id: String,
@@ -1722,6 +1727,7 @@ pub fn run() {
             recover_spotify_recent_plays,
             enrich_spotify_artists
             ,get_app_settings,
+            get_database_location,
             automatic_backup::get_automatic_backup_status,
             automatic_backup::configure_automatic_backups,
             automatic_backup::open_automatic_backup_folder,
