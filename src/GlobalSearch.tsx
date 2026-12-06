@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useI18n } from "./i18n";
+import { NavIcon } from "./NavIcon";
 import { useDialogFocus } from "./useDialogFocus";
 import "./global-search.css";
 
@@ -171,7 +172,7 @@ export function GlobalSearch({ profileId, onSelect }: GlobalSearchProps) {
 
   return <>
     <button type="button" className="global-search-trigger" aria-label={t("Search everything (Ctrl+K)")} title={t("Search everything (Ctrl+K)")} onClick={() => { setOpen(true); setQuery(""); setDebouncedQuery(""); }}>
-      <span aria-hidden="true">⌕</span><kbd>Ctrl K</kbd>
+      <NavIcon name="search" /><span className="global-search-placeholder">{t("Search anything...")}</span><kbd>Ctrl+K</kbd>
     </button>
     {open && <div className="global-search-backdrop" onMouseDown={event => { if (event.target === event.currentTarget) setOpen(false); }}>
       <section ref={dialogRef} tabIndex={-1} className="global-search-dialog" role="dialog" aria-modal="true" aria-label={t("Global search")} onKeyDown={onDialogKeyDown}>

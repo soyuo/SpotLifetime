@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useI18n } from "./i18n";
+import { NavIcon } from "./NavIcon";
 
 type Notification = {
   id: string;
@@ -54,7 +55,7 @@ export function NotificationCenter({ profileId, onNavigate }: { profileId: strin
 
   return <div className="notification-center">
     <button type="button" className="notification-trigger" aria-label={`${t("Notifications")}${(unreadCount.data ?? 0) > 0 ? `, ${unreadCount.data} ${t("unread")}` : ""}`} aria-expanded={open} onClick={() => setOpen(!open)}>
-      <span aria-hidden="true">🔔</span>{(unreadCount.data ?? 0) > 0 && <span className="notification-count" aria-hidden="true">{unreadCount.data}</span>}
+      <NavIcon name="bell" />{(unreadCount.data ?? 0) > 0 && <span className="notification-count" aria-hidden="true">{unreadCount.data}</span>}
     </button>
     <span className="sr-only" role="status" aria-live="polite">{(unreadCount.data ?? 0) > 0 ? `${unreadCount.data} ${t("unread notifications")}` : ""}</span>
     {open && <section className="notification-panel" aria-label={t("Notifications")}>
