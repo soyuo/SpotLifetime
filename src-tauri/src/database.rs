@@ -581,6 +581,52 @@ pub async fn record_live_estimate(
     tx.commit().await.map_err(|e| e.to_string())
 }
 
+pub async fn record_recent_plays(
+    pool: &SqlitePool,
+    profile_id: &str,
+    plays: &[crate::spotify_auth::RecentPlay],
+) -> Result<u64, String> {
+    let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
+    let newest: Option<String> = sqlx::query_scalar(
+        "SELECT ended_at FROM streams WHERE profile_id=? ORDER BY julianday(ended_at) DESC LIMIT 1",
+    )
+    .bind(profile_id)
+    .fetch_optional(&mut *tx)
+    .await
+    .map_err(|e| e.to_string())?;
+    let mut inserted = 0;
+    for play in plays {
+        let fingerprint = format!("recent:{profile_id}:{}:{}", play.uri, play.played_at);
+        let skip: bool = sqlx::query_scalar(
+            "SELECT (?1 IS NOT NULL AND julianday(?2) <= julianday(?1)) OR EXISTS(SELECT 1 FROM streams WHERE profile_id=?3 AND fingerprint=?4) OR EXISTS(SELECT 1 FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=?3 AND m.identity_key=?5 AND ABS(julianday(s.ended_at)-julianday(?2))*86400 <= 300)",
+        )
+        .bind(&newest)
+        .bind(&play.played_at)
+        .bind(profile_id)
+        .bind(&fingerprint)
+        .bind(&play.uri)
+        .fetch_one(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
+        if skip {
+            continue;
+        }
+        sqlx::query("INSERT INTO media_items(spotify_uri,identity_key,media_type,title) VALUES(?,?,'MUSIC',?) ON CONFLICT(identity_key) DO UPDATE SET title=excluded.title, media_type='MUSIC'")
+            .bind(&play.uri).bind(&play.uri).bind(&play.title).execute(&mut *tx).await.map_err(|e| e.to_string())?;
+        let media_id: i64 = sqlx::query_scalar("SELECT id FROM media_items WHERE identity_key=?")
+            .bind(&play.uri)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?;
+        sqlx::query("INSERT INTO streams(profile_id,media_id,ended_at,ms_played,platform,source,status,fingerprint) VALUES(?,?,?,0,'SPOTIFY_API','LIVE_TRACKER','ESTIMATED',?)")
+            .bind(profile_id).bind(media_id).bind(&play.played_at).bind(fingerprint)
+            .execute(&mut *tx).await.map_err(|e| e.to_string())?;
+        inserted += 1;
+    }
+    tx.commit().await.map_err(|e| e.to_string())?;
+    Ok(inserted)
+}
+
 #[derive(Clone, sqlx::FromRow)]
 pub struct LiveSession {
     pub spotify_uri: String,
@@ -3385,6 +3431,47 @@ mod tests {
             .await
             .unwrap();
         assert_eq!((imports, files, streams), (0, 0, 0));
+    }
+
+    #[tokio::test]
+    async fn recent_plays_fill_only_the_gap_after_the_newest_stream() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        migrate(&pool).await.unwrap();
+        sqlx::query("INSERT INTO profiles(id,name) VALUES('p','Profile')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        record_live_estimate(
+            &pool,
+            "p",
+            "spotify:track:old",
+            "Old",
+            "2024-01-02T03:04:00Z",
+            "2024-01-02T03:02:00Z",
+            120_000,
+        )
+        .await
+        .unwrap();
+        let play = |uri: &str, played_at: &str| crate::spotify_auth::RecentPlay {
+            uri: uri.into(),
+            title: "Title".into(),
+            played_at: played_at.into(),
+        };
+        let plays = [
+            play("spotify:track:old", "2024-01-02T03:04:00.000Z"),
+            play("spotify:track:new", "2024-01-02T04:00:00.000Z"),
+        ];
+        assert_eq!(record_recent_plays(&pool, "p", &plays).await.unwrap(), 1);
+        assert_eq!(record_recent_plays(&pool, "p", &plays).await.unwrap(), 0);
+        let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM streams")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(total, 2);
     }
 
     #[tokio::test]

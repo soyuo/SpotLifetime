@@ -807,6 +807,16 @@ async fn disconnect_spotify(
 }
 
 #[tauri::command]
+async fn recover_spotify_recent_plays(
+    client_id: String,
+    profile_id: String,
+    database: tauri::State<'_, sqlx::SqlitePool>,
+) -> Result<u64, String> {
+    let plays = spotify_auth::recently_played(&client_id).await?;
+    database::record_recent_plays(&database, &profile_id, &plays).await
+}
+
+#[tauri::command]
 async fn get_spotify_playback(
     app: tauri::AppHandle,
     client_id: String,
@@ -1693,7 +1703,8 @@ pub fn run() {
             record_notification,
             connect_spotify,
             disconnect_spotify,
-            get_spotify_playback
+            get_spotify_playback,
+            recover_spotify_recent_plays
             ,get_app_settings,
             automatic_backup::get_automatic_backup_status,
             automatic_backup::configure_automatic_backups,
