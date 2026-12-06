@@ -162,7 +162,7 @@ const korean: Record<string, string> = {
   "Import history to create a recap.": "요약을 만들려면 청취 기록을 가져오세요.",
   "SPOTLIFETIME REPLAY": "SPOTLIFETIME 리플레이",
   "Export recap image": "요약 이미지 내보내기",
-  "YOUR LIBRARY": "내 라이브러리",
+  "LIBRARY": "내 라이브러리",
   "History": "기록",
   "Tracks": "트랙",
   "Artists": "아티스트",

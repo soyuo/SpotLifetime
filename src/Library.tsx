@@ -109,7 +109,7 @@ export default function Library({ trackerState = "DISABLED", nowPlaying = "", op
   return <div className="app-shell">
     <aside className="sidebar"><div className="shell-brand"><BrandLogo />SpotLifetime</div>
       <button className={`nav-item ${kind === "overview" ? "active" : ""}`} onClick={() => setKind("overview")}><NavIcon name="overview" />{t("Overview")}</button>
-      <div className="nav-label">{t("YOUR LIBRARY")}</div>
+      <div className="nav-label">{t("LIBRARY")}</div>
       {(["tracks", "artists", "albums"] as const).map(item => <button key={item} className={`nav-item ${kind === item ? "active" : ""}`} onClick={() => { setKind(item); setPage(0); }}><NavIcon name={item} />{t(item[0].toUpperCase() + item.slice(1))}</button>)}
       <div className="nav-label">{t("ANALYTICS")}</div>
       <button className={`nav-item ${kind === "analytics" ? "active" : ""}`} onClick={() => setKind("analytics")}><NavIcon name="analytics" />{t("Analytics")}</button>

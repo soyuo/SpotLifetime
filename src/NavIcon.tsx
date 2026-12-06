@@ -17,7 +17,7 @@ const icons = { analytics, albums, artists, data, history, overview, replay, set
 export type NavIconName = keyof typeof icons;
 
 export function NavIcon({ name }: { name: NavIconName }) {
-  return <span className="nav-icon" aria-hidden="true" style={{ maskImage: `url(${icons[name]})` }} />;
+  return <span className="nav-icon" aria-hidden="true" style={{ maskImage: `url("${icons[name]}")` }} />;
 }
 
 export function BrandLogo() {
