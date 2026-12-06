@@ -92,6 +92,7 @@ pub async fn configure(
     enabled: bool,
     cadence: &str,
     directory: &str,
+    profile_id: &str,
 ) -> Result<AutomaticBackupStatus, String> {
     let cadence = Cadence::parse(cadence)?;
     let directory = if enabled {
@@ -128,6 +129,7 @@ pub async fn configure(
             .to_owned(),
         ),
         ("automatic-backup-directory", directory),
+        ("automatic-backup-profile-id", profile_id.to_owned()),
     ] {
         sqlx::query("INSERT INTO app_settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP")
             .bind(key).bind(value).execute(&mut *transaction).await.map_err(|error| error.to_string())?;
@@ -281,6 +283,27 @@ async fn create_scheduled_backup(
         None => Err("Could not calculate the next automatic backup time".into()),
     };
     jobs.finish(&job_id, &result);
+    if let Ok(settings) = values(&pool).await {
+        if let Some(profile_id) = settings.get("automatic-backup-profile-id") {
+            let (title, message) = match &result {
+                Ok(()) => (
+                    "Automatic backup complete",
+                    "A verified local backup was saved.".to_owned(),
+                ),
+                Err(error) => ("Automatic backup failed", error.clone()),
+            };
+            let _ = database::create_notification(
+                &pool,
+                profile_id,
+                "backup",
+                title,
+                &message,
+                Some("settings"),
+                Some(&job_id),
+            )
+            .await;
+        }
+    }
     let _ = sqlx::query(
         "DELETE FROM app_settings WHERE key='automatic-backup-active-job-id' AND value=?",
     )
@@ -346,9 +369,10 @@ pub async fn configure_automatic_backups(
     enabled: bool,
     cadence: String,
     directory: String,
+    profile_id: String,
     pool: tauri::State<'_, SqlitePool>,
 ) -> Result<AutomaticBackupStatus, String> {
-    configure(&pool, enabled, &cadence, &directory).await
+    configure(&pool, enabled, &cadence, &directory, &profile_id).await
 }
 
 #[tauri::command]
@@ -421,9 +445,15 @@ mod tests {
             .unwrap();
         let folder = root.path().join("backups");
         fs::create_dir(&folder).unwrap();
-        configure(&pool, true, "daily", folder.to_str().unwrap())
-            .await
-            .unwrap();
+        configure(
+            &pool,
+            true,
+            "daily",
+            folder.to_str().unwrap(),
+            "backup-profile",
+        )
+        .await
+        .unwrap();
         let jobs = JobManager::default();
         create_scheduled_backup(
             pool.clone(),
@@ -467,6 +497,9 @@ mod tests {
         restored_pool.close().await;
         let job = jobs.get("scheduled-test").unwrap().unwrap();
         assert_eq!(job.status, "completed");
+        let notification_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM notifications WHERE profile_id='backup-profile' AND category='backup'")
+            .fetch_one(&pool).await.unwrap();
+        assert_eq!(notification_count, 1);
         pool.close().await;
     }
 
@@ -475,11 +508,21 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let database_path = root.path().join("spotlifetime.sqlite");
         let pool = database::connect(&database_path).await.unwrap();
-        let folder = root.path().join("backups");
-        fs::create_dir(&folder).unwrap();
-        configure(&pool, true, "daily", folder.to_str().unwrap())
+        sqlx::query("INSERT INTO profiles(id,name) VALUES('backup-profile','Backup profile')")
+            .execute(&pool)
             .await
             .unwrap();
+        let folder = root.path().join("backups");
+        fs::create_dir(&folder).unwrap();
+        configure(
+            &pool,
+            true,
+            "daily",
+            folder.to_str().unwrap(),
+            "backup-profile",
+        )
+        .await
+        .unwrap();
         let jobs = JobManager::default();
         let blocker = jobs.start("blocker", "test").await.unwrap();
         let task_pool = pool.clone();
@@ -508,11 +551,21 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let database_path = root.path().join("spotlifetime.sqlite");
         let pool = database::connect(&database_path).await.unwrap();
-        let folder = root.path().join("backups");
-        fs::create_dir(&folder).unwrap();
-        configure(&pool, true, "daily", folder.to_str().unwrap())
+        sqlx::query("INSERT INTO profiles(id,name) VALUES('backup-profile','Backup profile')")
+            .execute(&pool)
             .await
             .unwrap();
+        let folder = root.path().join("backups");
+        fs::create_dir(&folder).unwrap();
+        configure(
+            &pool,
+            true,
+            "daily",
+            folder.to_str().unwrap(),
+            "backup-profile",
+        )
+        .await
+        .unwrap();
         fs::remove_dir(&folder).unwrap();
         let jobs = JobManager::default();
         create_scheduled_backup(
@@ -530,6 +583,9 @@ mod tests {
                 .is_some_and(|error| error.contains("unavailable"))
         );
         assert_eq!(jobs.get("failed-backup").unwrap().unwrap().status, "failed");
+        let notification_title: String = sqlx::query_scalar("SELECT title FROM notifications WHERE profile_id='backup-profile' AND category='backup'")
+            .fetch_one(&pool).await.unwrap();
+        assert_eq!(notification_title, "Automatic backup failed");
         pool.close().await;
     }
 }

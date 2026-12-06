@@ -261,6 +261,35 @@ async fn import_history_file(
             &format!("Added {} records from {}.", summary.inserted, file_name),
         );
     }
+    let notification = match &result {
+        Ok(summary) => {
+            database::create_notification(
+                &database,
+                &profile_id,
+                "import",
+                "Import complete",
+                &format!("Added {} records from {}.", summary.inserted, file_name),
+                Some("history"),
+                Some(&format!("history-import:{task_id}")),
+            )
+            .await
+        }
+        Err(error) => {
+            database::create_notification(
+                &database,
+                &profile_id,
+                "import",
+                "Import failed",
+                error,
+                Some("history"),
+                Some(&format!("history-import:{task_id}")),
+            )
+            .await
+        }
+    };
+    if let Err(error) = notification {
+        eprintln!("Failed to save import notification: {error}");
+    }
     result
 }
 
@@ -396,6 +425,36 @@ async fn import_history_folder(
     )
     .await;
     jobs.finish(&task_id, &result.as_ref().map(|_| ()).map_err(Clone::clone));
+    let (title, message) = match &result {
+        Ok(summary) if summary.errors == 0 => (
+            "Import complete",
+            format!(
+                "Added {} records from {} files; skipped {}.",
+                summary.inserted, summary.files, summary.skipped
+            ),
+        ),
+        Ok(summary) => (
+            "Import complete",
+            format!(
+                "Added {} records from {} files with {} errors; skipped {}.",
+                summary.inserted, summary.files, summary.errors, summary.skipped
+            ),
+        ),
+        Err(error) => ("Import failed", error.clone()),
+    };
+    if let Err(error) = database::create_notification(
+        &database,
+        &profile_id,
+        "import",
+        title,
+        &message,
+        Some("history"),
+        Some(&format!("history-folder-import:{task_id}")),
+    )
+    .await
+    {
+        eprintln!("Failed to save folder import notification: {error}");
+    }
     result
 }
 
@@ -605,6 +664,62 @@ async fn get_history_page(
 }
 
 #[tauri::command]
+async fn get_notifications(
+    pool: tauri::State<'_, sqlx::SqlitePool>,
+    profile_id: String,
+) -> Result<Vec<database::Notification>, String> {
+    database::list_notifications(&pool, &profile_id).await
+}
+
+#[tauri::command]
+async fn get_unread_notification_count(
+    pool: tauri::State<'_, sqlx::SqlitePool>,
+    profile_id: String,
+) -> Result<i64, String> {
+    database::unread_notification_count(&pool, &profile_id).await
+}
+
+#[tauri::command]
+async fn mark_notification_read(
+    pool: tauri::State<'_, sqlx::SqlitePool>,
+    profile_id: String,
+    notification_id: Option<String>,
+) -> Result<(), String> {
+    database::set_notification_read(&pool, &profile_id, notification_id.as_deref()).await
+}
+
+#[tauri::command]
+async fn delete_notifications(
+    pool: tauri::State<'_, sqlx::SqlitePool>,
+    profile_id: String,
+    notification_id: Option<String>,
+) -> Result<(), String> {
+    database::delete_notifications(&pool, &profile_id, notification_id.as_deref()).await
+}
+
+#[tauri::command]
+async fn record_notification(
+    pool: tauri::State<'_, sqlx::SqlitePool>,
+    profile_id: String,
+    category: String,
+    title: String,
+    message: String,
+    related_route: Option<String>,
+    event_key: String,
+) -> Result<(), String> {
+    database::create_notification(
+        &pool,
+        &profile_id,
+        &category,
+        &title,
+        &message,
+        related_route.as_deref(),
+        Some(&event_key),
+    )
+    .await
+}
+
+#[tauri::command]
 fn cancel_history_import(
     task_id: String,
     jobs: tauri::State<'_, jobs::JobManager>,
@@ -629,19 +744,73 @@ fn cancel_background_job(
 }
 
 #[tauri::command]
-async fn connect_spotify(app: tauri::AppHandle, client_id: String) -> Result<(), String> {
-    spotify_auth::connect(client_id, app).await
+async fn connect_spotify(
+    app: tauri::AppHandle,
+    client_id: String,
+    profile_id: String,
+    database: tauri::State<'_, sqlx::SqlitePool>,
+) -> Result<(), String> {
+    let result = spotify_auth::connect(client_id, app).await;
+    let (title, message) = match &result {
+        Ok(()) => (
+            "Spotify connected",
+            "Spotify is connected for this profile.",
+        ),
+        Err(_) => (
+            "Spotify connection failed",
+            "Spotify could not be connected. Check Settings and try again.",
+        ),
+    };
+    if let Err(error) = database::create_notification(
+        &database,
+        &profile_id,
+        "spotify",
+        title,
+        message,
+        Some("settings"),
+        Some("spotify-connection"),
+    )
+    .await
+    {
+        eprintln!("Could not persist Spotify connection notification: {error}");
+    }
+    result
 }
 
 #[tauri::command]
-fn disconnect_spotify() -> Result<(), String> {
-    spotify_auth::disconnect()
+async fn disconnect_spotify(
+    profile_id: String,
+    database: tauri::State<'_, sqlx::SqlitePool>,
+) -> Result<(), String> {
+    let result = spotify_auth::disconnect();
+    let (title, message) = match &result {
+        Ok(()) => ("Spotify disconnected", "Saved Spotify tokens were removed."),
+        Err(_) => (
+            "Spotify disconnect failed",
+            "Saved Spotify tokens could not be removed.",
+        ),
+    };
+    if let Err(error) = database::create_notification(
+        &database,
+        &profile_id,
+        "spotify",
+        title,
+        message,
+        Some("settings"),
+        Some("spotify-connection"),
+    )
+    .await
+    {
+        eprintln!("Could not persist Spotify disconnect notification: {error}");
+    }
+    result
 }
 
 #[tauri::command]
 async fn get_spotify_playback(
     app: tauri::AppHandle,
     client_id: String,
+    profile_id: String,
     database: tauri::State<'_, sqlx::SqlitePool>,
 ) -> Result<Option<spotify_auth::CurrentPlayback>, String> {
     let playback = match spotify_auth::current_playback(&client_id).await {
@@ -671,6 +840,35 @@ async fn get_spotify_playback(
                     "Spotify tracking paused",
                     "Open SpotLifetime settings to review the tracker status.",
                 );
+            }
+            let (title, message) = if error.contains("429") {
+                (
+                    "Spotify tracking paused",
+                    "Spotify is rate limiting tracking. It will retry automatically.",
+                )
+            } else if error.contains("401") {
+                (
+                    "Reconnect Spotify",
+                    "Reconnect Spotify in Settings to resume tracking.",
+                )
+            } else {
+                (
+                    "Spotify tracking paused",
+                    "Review Spotify tracking status in Settings.",
+                )
+            };
+            if let Err(notification_error) = database::create_notification(
+                &database,
+                &profile_id,
+                "tracking",
+                title,
+                message,
+                Some("settings"),
+                Some("spotify-tracker:problem"),
+            )
+            .await
+            {
+                eprintln!("Failed to save tracker notification: {notification_error}");
             }
             return Err(error);
         }
@@ -823,6 +1021,7 @@ async fn get_app_settings(
 #[tauri::command]
 async fn create_local_backup(
     path: String,
+    profile_id: String,
     database: tauri::State<'_, sqlx::SqlitePool>,
     database_path: tauri::State<'_, std::path::PathBuf>,
     jobs: tauri::State<'_, jobs::JobManager>,
@@ -842,6 +1041,26 @@ async fn create_local_backup(
     }
     .await;
     jobs.finish(&job_id, &result);
+    let (title, message) = match &result {
+        Ok(()) => (
+            "Backup complete",
+            "A verified local backup archive was created.".to_owned(),
+        ),
+        Err(error) => ("Backup failed", error.clone()),
+    };
+    if let Err(error) = database::create_notification(
+        &database,
+        &profile_id,
+        "backup",
+        title,
+        &message,
+        Some("settings"),
+        Some(&job_id),
+    )
+    .await
+    {
+        eprintln!("Failed to save backup notification: {error}");
+    }
     result
 }
 
@@ -983,7 +1202,27 @@ async fn confirm_reconciliation(
     database: tauri::State<'_, sqlx::SqlitePool>,
     preview: database::ReconciliationPreview,
 ) -> Result<(), String> {
-    database::confirm_reconciliation(&database, preview).await
+    let profile_id = preview.profile_id.clone();
+    let official_stream_id = preview.official_stream_id;
+    let estimated_stream_id = preview.estimated_stream_id;
+    database::confirm_reconciliation(&database, preview).await?;
+    if let Err(error) = database::create_notification(
+        &database,
+        &profile_id,
+        "reconciliation",
+        "Listening history reconciled",
+        "An imported listening record was matched to a tracked play.",
+        Some("history"),
+        Some(&format!(
+            "reconciliation:{}:{}",
+            official_stream_id, estimated_stream_id
+        )),
+    )
+    .await
+    {
+        eprintln!("Failed to save reconciliation notification: {error}");
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -1447,6 +1686,11 @@ pub fn run() {
             ,search_library,
             get_catalog_page,
             get_history_page,
+            get_notifications,
+            get_unread_notification_count,
+            mark_notification_read,
+            delete_notifications,
+            record_notification,
             connect_spotify,
             disconnect_spotify,
             get_spotify_playback
@@ -1589,7 +1833,7 @@ mod ipc_workflow_tests {
         invoke(
             &window,
             "create_local_backup",
-            json!({ "path": archive, "jobId": "workflow-backup" }),
+            json!({ "path": archive, "profileId": "fixture-profile", "jobId": "workflow-backup" }),
         )
         .unwrap();
         sqlx::query("DELETE FROM streams WHERE profile_id = 'fixture-profile'")

@@ -11,6 +11,8 @@ import type { AppearanceTheme } from "./theme";
 import type { AppearancePreferences } from "./appearance";
 import { useDialogFocus } from "./useDialogFocus";
 import { GlobalSearch, type GlobalSearchResult } from "./GlobalSearch";
+import { NotificationCenter } from "./NotificationCenter";
+import "./notification-center.css";
 import "./catalog-details.css";
 
 type Kind = "overview" | "tracks" | "artists" | "albums" | "history" | "analytics" | "replay" | "settings";
@@ -97,6 +99,12 @@ export default function Library({ openSettingsSignal = 0, theme, appearanceOptio
     window.addEventListener("spotlifetime:navigate", onNavigate);
     return () => window.removeEventListener("spotlifetime:navigate", onNavigate);
   }, []);
+  function handleNotificationNavigation(route: string) {
+    if (!isKind(route)) return;
+    setSettingsSection(null);
+    setKind(route);
+  }
+
   return <div className="app-shell">
     <aside className="sidebar"><div className="shell-brand"><span className="brand-mark">♫</span> SpotLifetime</div>
       <button className={`nav-item ${kind === "overview" ? "active" : ""}`} onClick={() => setKind("overview")}><span aria-hidden="true">▦</span>{t("Overview")}</button>
@@ -108,7 +116,7 @@ export default function Library({ openSettingsSignal = 0, theme, appearanceOptio
       <button className={`nav-item ${kind === "settings" ? "active" : ""}`} onClick={() => { setSettingsSection(null); setKind("settings"); }}>{t("Settings")}</button>
       <div className="sidebar-foot">{t("Local library")}<br/><span>{t("Stored on this device")}</span></div>
     </aside>
-    <main className="library-main"><div className="shell-topbar"><span>{t("Library")} / {t(title)}</span><GlobalSearch profileId={profileId} onSelect={handleGlobalSearchSelection} /><span className="offline-pill"><i/> Offline</span></div>{isCatalog && <><div className="catalog-period-tools">
+    <main className="library-main"><div className="shell-topbar"><span>{t("Library")} / {t(title)}</span><GlobalSearch profileId={profileId} onSelect={handleGlobalSearchSelection} /><NotificationCenter profileId={profileId} onNavigate={handleNotificationNavigation} /><span className="offline-pill"><i/> Offline</span></div>{isCatalog && <><div className="catalog-period-tools">
       <label>{t("From")}<input type="date" value={start} onChange={event => { setStart(event.target.value); setPage(0); }} /></label>
       <label>{t("To")}<input type="date" value={end} onChange={event => { setEnd(event.target.value); setPage(0); }} /></label>
       </div>
