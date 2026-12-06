@@ -64,3 +64,7 @@ axe-core (WCAG 2 A/AA and 2.1 AA, color contrast enabled) was run in headless Ed
 ### Accent color contrast run (2026-12-07)
 
 axe-core color-contrast was run in headless Edge for all four accents (green, blue, purple, orange) in dark and light themes across Overview, Tracks, Artists, Albums, Analytics, History, Replay and Settings with mocked rows at 1440x900. The only failure was the artist card rank in dark blue (3.69:1) and dark purple (4.11:1) on the cover background; the rank now uses the primary text color in every theme, and no color-contrast violations remained. Dialogs, hover and focus states, Korean contrast and screen-reader output were not covered, so this does not establish WCAG AA conformance.
+
+### Korean contrast run (2026-12-07)
+
+axe-core color-contrast was run in headless Edge with the Korean language on the nine Library routes plus Settings, in dark and light themes with the default accent, using mocked rows at 1440x900. No color-contrast violations were reported. This does not cover dialogs, hover and focus states, Korean screen-reader output or conformance beyond the tested scope.
