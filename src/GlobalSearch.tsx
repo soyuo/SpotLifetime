@@ -7,7 +7,7 @@ import { useDialogFocus } from "./useDialogFocus";
 import "./global-search.css";
 
 type CatalogKind = "tracks" | "artists" | "albums";
-type PageKind = "overview" | "history" | "analytics" | "replay" | "settings";
+type PageKind = "overview" | "history" | "analytics" | "replay" | "data" | "settings";
 type SettingsSection = "appearance";
 type CatalogItem = { mediaId: number; title: string; plays: number; artist: string | null; album: string | null };
 type CatalogResult = { type: "catalog"; kind: CatalogKind; id: number; title: string; detail: string };
@@ -117,7 +117,7 @@ export function GlobalSearch({ profileId, onSelect }: GlobalSearchProps) {
     const pages = allPages.filter(item => matchesQuery(queryKey, item.title, item.detail));
     const allSettings: PageResult[] = [
       { type: "page", kind: "settings", title: t("Appearance"), detail: t("Appearance settings"), settingsSection: "appearance" },
-      { type: "page", kind: "settings", title: t("Profiles & privacy"), detail: t("Local data and privacy settings") },
+      { type: "page", kind: "data", title: t("Profiles & privacy"), detail: t("Local data and privacy settings") },
     ];
     const settings = allSettings.filter(item => matchesQuery(queryKey, item.title, item.detail));
     const allActions: ActionResult[] = [

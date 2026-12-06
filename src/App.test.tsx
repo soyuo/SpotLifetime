@@ -88,7 +88,7 @@ describe("onboarding appearance", () => {
     expect(await screen.findByText("TOTAL LISTENING TIME")).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: /History/ }));
     expect(await screen.findByRole("heading", { name: "Listening History" })).toBeTruthy();
-    fireEvent.click(await screen.findByRole("button", { name: /Settings/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Data Management/ }));
     expect(await screen.findByRole("heading", { name: "Profiles & privacy" })).toBeTruthy();
     const settingsAudit = await auditDom();
     expect(settingsAudit.violations.map(violation => ({ id: violation.id, html: violation.nodes.map(node => node.html), summary: violation.nodes.map(node => node.failureSummary) }))).toEqual([]);

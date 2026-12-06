@@ -110,3 +110,33 @@
   margin: 0;
   padding: 14px 16px;
 }
+
+.settings-layout {
+  align-items: start;
+  display: grid;
+  gap: 32px;
+  grid-template-columns: 220px minmax(0, 1fr);
+  margin-top: 24px;
+}
+
+.settings-nav {
+  display: grid;
+  gap: 2px;
+}
+
+.settings-nav button {
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  color: var(--app-nav-text);
+  font-size: 14px;
+  font-weight: 600;
+  height: 40px;
+  padding: 0 14px;
+  text-align: left;
+}
+
+.settings-nav button.active {
+  background: var(--app-raised);
+  color: var(--app-accent);
+}
