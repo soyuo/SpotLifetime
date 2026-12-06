@@ -286,10 +286,10 @@ export default function DataManagement({ profileId, onProfileChange, theme, appe
       <button type="button" onClick={() => { onAppearanceChange(defaultAppearance); onThemeChange("dark"); }}>{t("Reset appearance")}</button>
     </div>}
     {section === "spotify" && <div className="management-card" data-settings-section="spotify"><h2>{t("Spotify Connection")}</h2>
-      <p>{t("Create a Spotify Developer app and register a 127.0.0.1 loopback redirect to use this feature.")}<a href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">{t("Open Spotify Developer Dashboard")}</a></p>
+      <p>{t("Create a Spotify Developer app and register a 127.0.0.1 loopback redirect to use this feature.")} <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">{t("Open Spotify Developer Dashboard")}</a></p>
       <label className="desktop-setting-row"><span><strong>{t("Spotify app client ID")}</strong></span><input value={spotify.clientId} onChange={event => spotify.setClientId(event.target.value)} autoComplete="off" /></label>
       <label className="desktop-setting-row"><span><strong>{t("Enable optional 30-second playback tracking")}</strong><small>{t("Captured intervals are marked estimated and are excluded from confirmed listening totals.")}</small></span><input type="checkbox" checked={spotify.trackingEnabled} onChange={event => spotify.setTrackingEnabled(event.target.checked)} /></label>
-      <div className="spotify-actions"><button type="button" onClick={spotify.connect} disabled={spotify.busy}>{spotify.busy ? t("Waiting for authorization…") : t("Connect Spotify")}</button><button type="button" onClick={spotify.disconnect}>{t("Disconnect")}</button></div>
+      <div className="spotify-actions settings-spotify-actions"><button type="button" onClick={spotify.connect} disabled={spotify.busy}>{spotify.busy ? t("Waiting for authorization…") : t("Connect Spotify")}</button><button type="button" onClick={spotify.disconnect}>{t("Disconnect")}</button></div>
       {spotify.message && <p role="status">{spotify.message}</p>}
     </div>}
     {section === "privacy" && <div className="management-card" data-settings-section="privacy"><h2>{t("Privacy & Storage")}</h2>
