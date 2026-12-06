@@ -23,7 +23,7 @@
 :root[data-density="compact"] .tracks-table td { height: 40px; }
 :root[data-density="compact"] .tracks-table th { height: 34px; }
 :root[data-covers="hidden"] .media-cover, :root[data-covers="hidden"] .overview-cover { display: none; }
-:root { zoom: var(--app-scale, 1); }
+:root { zoom: var(--app-scale, 1); scrollbar-color: var(--app-border-strong) transparent; scrollbar-width: thin; }
 :root[data-reduced-motion="true"] *, :root[data-reduced-motion="true"] *::before, :root[data-reduced-motion="true"] *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; scroll-behavior: auto !important; transition-duration: .01ms !important; }
 
 :root[data-theme="light"] {
