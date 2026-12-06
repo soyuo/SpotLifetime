@@ -22,3 +22,7 @@ Spotify currently recommends Authorization Code with PKCE for public desktop cli
 ## Implementation requirements
 
 The public client ID must be configurable so builds can be tested without repository secrets. Tokens belong in the operating system credential store; the live feature must not ship if secure token storage is unavailable. Use PKCE and the registered `127.0.0.1:43821` loopback redirect. Until a developer app is configured, the connection remains unavailable while every offline workflow stays functional.
+
+## Recovering missed plays
+
+When tracking is enabled and Spotify is connected, SpotLifetime fetches the 50 most recent plays at startup and stores only those newer than the newest stored stream. They are saved as estimated `LIVE_TRACKER` observations with 0 ms played, so they never add to confirmed listening time, and plays within five minutes of a stored stream of the same track are skipped as duplicates.
