@@ -3,7 +3,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import Library from "./Library";
-import { LanguageContext, translate, type AppLanguage, useI18n } from "./i18n";
+import { LanguageContext, isAppLanguage, translate, type AppLanguage, useI18n } from "./i18n";
 import { appearanceThemes, isAppearanceTheme, resolveTheme, type AppearanceTheme } from "./theme";
 import { readAppearance } from "./appearance";
 const bars = [28, 56, 88, 120, 72, 104, 44, 80, 36];
@@ -257,7 +257,7 @@ function App() {
   return (
     <LanguageContext.Provider value={languageContext}>
     <main className={`onboarding theme-${resolvedTheme}`}>
-      <header className="onboarding-header"><div className="brand"><span className="brand-mark">▮▮▮</span> SpotLifetime</div><button className="language" type="button" aria-label={language === "en" ? "Switch to Korean" : "영어로 변경"} onClick={() => changeLanguage(language === "en" ? "ko" : "en")}>{language === "en" ? "한국어" : "English"}　⌄</button></header>
+      <header className="onboarding-header"><div className="brand"><span className="brand-mark">▮▮▮</span> SpotLifetime</div><select className="language" aria-label={translate(language, "Language")} value={language} onChange={event => { if (isAppLanguage(event.target.value)) changeLanguage(event.target.value); }}><option value="en">{translate(language, "English")}</option><option value="ko">{translate(language, "Korean")}</option></select></header>
       <section className="onboarding-content" aria-live="polite">
         <StepProgress step={step} count={steps.length} />
         {step === 0 && <div className="hero-bars" aria-hidden="true">{bars.map((height, i) => <i key={i} style={{ height }} />)}</div>}
