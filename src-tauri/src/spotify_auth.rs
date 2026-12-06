@@ -218,6 +218,22 @@ pub struct PlaybackAlbum {
     pub uri: String,
     pub name: String,
     pub album_type: String,
+    #[serde(default, deserialize_with = "first_image_url", rename = "images")]
+    pub image_url: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct PlaybackImage {
+    url: String,
+}
+
+fn first_image_url<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    Ok(Vec::<PlaybackImage>::deserialize(deserializer)?
+        .into_iter()
+        .next()
+        .map(|image| image.url))
 }
 
 #[derive(Deserialize, Debug)]
