@@ -21,7 +21,7 @@ There is no automatic updater. Install newer releases manually. PRs and pushes b
 
 ## Release checklist
 
-1. Update versions in `src-tauri/tauri.conf.json` and `src-tauri/Cargo.toml` together.
+1. Update versions in `package.json`, `src-tauri/tauri.conf.json`, and `src-tauri/Cargo.toml` together.
 2. Run frontend build, focused Rust tests, and `cargo check`.
 3. Confirm CI builds both installer formats.
 4. Push a `v<version>` tag matching the Tauri config.
