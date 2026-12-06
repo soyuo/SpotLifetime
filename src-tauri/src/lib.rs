@@ -990,6 +990,10 @@ async fn get_spotify_playback(
                     observed,
                 )
                 .await?;
+                if let Some(album) = playback.as_ref().and_then(|p| p.album.as_ref()) {
+                    let mut connection = database.acquire().await.map_err(|e| e.to_string())?;
+                    database::save_album_metadata(&mut connection, &now.0, album).await?;
+                }
             }
         }
     }
