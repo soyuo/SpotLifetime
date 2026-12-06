@@ -8,7 +8,8 @@ use tokio::{
 };
 
 const AUTHORIZE_ENDPOINT: &str = "https://accounts.spotify.com/authorize";
-const REDIRECT_URI: &str = "http://127.0.0.1:PORT/callback";
+const CALLBACK_PORT: u16 = 43821;
+const REDIRECT_URI: &str = "http://127.0.0.1:43821/callback";
 const SCOPE: &str = "user-read-playback-state user-read-recently-played";
 const TOKEN_ENDPOINT: &str = "https://accounts.spotify.com/api/token";
 
@@ -19,11 +20,11 @@ pub struct AuthorizationRequest {
     pub redirect_uri: String,
 }
 
-pub fn authorization_request(client_id: &str, port: u16) -> Result<AuthorizationRequest, String> {
+pub fn authorization_request(client_id: &str) -> Result<AuthorizationRequest, String> {
     if client_id.trim().is_empty() || client_id.contains(['&', '=', '#', '?']) {
         return Err("A valid Spotify client ID is required.".to_owned());
     }
-    let redirect_uri = REDIRECT_URI.replace("PORT", &port.to_string());
+    let redirect_uri = REDIRECT_URI.to_owned();
     let verifier = format!(
         "{}{}",
         uuid::Uuid::new_v4().simple(),
@@ -75,11 +76,10 @@ struct StoredTokens {
 }
 
 pub async fn connect(client_id: String, app: tauri::AppHandle) -> Result<(), String> {
-    let listener = TcpListener::bind("127.0.0.1:0")
+    let listener = TcpListener::bind(("127.0.0.1", CALLBACK_PORT))
         .await
         .map_err(|e| e.to_string())?;
-    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
-    let request = authorization_request(&client_id, port)?;
+    let request = authorization_request(&client_id)?;
     app.opener()
         .open_url(&request.url, None::<&str>)
         .map_err(|e| e.to_string())?;
@@ -418,10 +418,15 @@ mod tests {
 
     #[test]
     fn creates_pkce_request_for_registered_loopback_redirect() {
-        let request = authorization_request("public-client", 43129).unwrap();
+        let request = authorization_request("public-client").unwrap();
         let digest = Sha256::digest(request.verifier.as_bytes());
         let challenge = base64_url(&digest);
-        assert_eq!(request.redirect_uri, "http://127.0.0.1:43129/callback");
+        assert_eq!(request.redirect_uri, "http://127.0.0.1:43821/callback");
+        assert!(
+            request
+                .url
+                .contains("redirect_uri=http%3A%2F%2F127.0.0.1%3A43821%2Fcallback")
+        );
         assert!(request.url.contains("code_challenge_method=S256"));
         assert!(request.url.contains(&format!("code_challenge={challenge}")));
         assert!(
@@ -435,8 +440,8 @@ mod tests {
 
     #[test]
     fn requires_public_client_id() {
-        assert!(authorization_request(" ", 43129).is_err());
-        assert!(authorization_request("id&scope=admin", 43129).is_err());
+        assert!(authorization_request(" ").is_err());
+        assert!(authorization_request("id&scope=admin").is_err());
     }
 
     #[test]
