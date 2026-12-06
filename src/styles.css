@@ -43,3 +43,4 @@
 .spotify-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}.spotify-actions button{min-height:42px;padding:0 10px;color:var(--app-text);background:var(--app-raised);border:1px solid var(--app-border-strong);border-radius:8px;font-size:13px;font-weight:600}.spotify-actions button:first-child{color:var(--app-bg);background:var(--app-accent);border-color:var(--app-accent)}
 
 @media(max-width:400px){.onboarding-header{padding-inline:16px}.welcome-copy{padding-inline:16px}.welcome-copy h1{font-size:clamp(36px,12vw,56px)}.onboarding-content{padding-inline:8px}.primary{padding-inline:28px}}
+.nav-item.nav-subitem{height:30px;padding-left:42px;font-size:13px}
