@@ -161,7 +161,7 @@ describe("library workflows", () => {
       return Promise.resolve([]);
     });
     renderLibrary();
-    await user.click(screen.getByRole("button", { name: "Settings" }));
+    await user.click(screen.getByRole("button", { name: "Data Management" }));
     await user.click(await screen.findByRole("button", { name: "Preview reconciliation" }));
     const dialog = await screen.findByRole("dialog", { name: "Confirm reconciliation" });
     const results = await axe.run(dialog, { rules: { "color-contrast": { enabled: false } } });
