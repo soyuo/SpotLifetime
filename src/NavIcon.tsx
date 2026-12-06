@@ -9,10 +9,11 @@ import settings from "./assets/icons/settings.svg";
 import tracks from "./assets/icons/tracks.svg";
 import bell from "./assets/icons/bell.svg";
 import search from "./assets/icons/search.svg";
+import music from "./assets/icons/music.svg";
 import user from "./assets/icons/user.svg";
 import logo from "./assets/icons/logo.svg";
 
-const icons = { analytics, albums, artists, data, history, overview, replay, settings, tracks, user, bell, search };
+const icons = { analytics, albums, artists, data, history, overview, replay, settings, tracks, user, bell, search, music };
 
 export type NavIconName = keyof typeof icons;
 
