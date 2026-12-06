@@ -208,6 +208,7 @@ const korean: Record<string, string> = {
   "Reconnect Spotify": "Spotify 다시 연결",
   "Spotify tracking paused": "Spotify 추적 일시 중지",
   "Local library": "로컬 라이브러리",
+  "SYSTEM": "시스템",
   "Stored on this device": "이 기기에 저장됨",
   "Offline": "오프라인",
   "Platform": "플랫폼",

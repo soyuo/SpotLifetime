@@ -3,6 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { save } from "@tauri-apps/plugin-dialog";
 import Replay from "./Replay";
+import { BrandLogo, NavIcon } from "./NavIcon";
 import Overview from "./Overview";
 import DataManagement from "./DataManagement";
 import Analytics from "./Analytics";
@@ -106,15 +107,17 @@ export default function Library({ trackerState = "DISABLED", nowPlaying = "", op
   }
 
   return <div className="app-shell">
-    <aside className="sidebar"><div className="shell-brand"><span className="brand-mark">♫</span> SpotLifetime</div>
-      <button className={`nav-item ${kind === "overview" ? "active" : ""}`} onClick={() => setKind("overview")}><span aria-hidden="true">▦</span>{t("Overview")}</button>
+    <aside className="sidebar"><div className="shell-brand"><BrandLogo />SpotLifetime</div>
+      <button className={`nav-item ${kind === "overview" ? "active" : ""}`} onClick={() => setKind("overview")}><NavIcon name="overview" />{t("Overview")}</button>
       <div className="nav-label">{t("YOUR LIBRARY")}</div>
-      {(["tracks", "artists", "albums", "history"] as const).map(item => <button key={item} className={`nav-item ${kind === item ? "active" : ""}`} onClick={() => { setKind(item); setPage(0); }}><span aria-hidden="true">{item === "tracks" ? "♫" : item === "artists" ? "◉" : item === "albums" ? "▣" : "◷"}</span>{t(item === "history" ? "History" : item[0].toUpperCase() + item.slice(1))}</button>)}
+      {(["tracks", "artists", "albums"] as const).map(item => <button key={item} className={`nav-item ${kind === item ? "active" : ""}`} onClick={() => { setKind(item); setPage(0); }}><NavIcon name={item} />{t(item[0].toUpperCase() + item.slice(1))}</button>)}
       <div className="nav-label">{t("ANALYTICS")}</div>
-      <button className={`nav-item ${kind === "analytics" ? "active" : ""}`} onClick={() => setKind("analytics")}>{t("Analytics")}</button>
-      <button className={`nav-item ${kind === "replay" ? "active" : ""}`} onClick={() => setKind("replay")}>{t("Replay")}</button>
-      <button className={`nav-item ${kind === "settings" ? "active" : ""}`} onClick={() => { setSettingsSection(null); setKind("settings"); }}>{t("Settings")}</button>
-      <div className="sidebar-foot">{t("Local library")}<br/><span>{t("Stored on this device")}</span></div>
+      <button className={`nav-item ${kind === "analytics" ? "active" : ""}`} onClick={() => setKind("analytics")}><NavIcon name="analytics" />{t("Analytics")}</button>
+      <button className={`nav-item ${kind === "history" ? "active" : ""}`} onClick={() => { setKind("history"); setPage(0); }}><NavIcon name="history" />{t("History")}</button>
+      <button className={`nav-item ${kind === "replay" ? "active" : ""}`} onClick={() => setKind("replay")}><NavIcon name="replay" />{t("Replay")}</button>
+      <div className="nav-label">{t("SYSTEM")}</div>
+      <button className={`nav-item ${kind === "settings" ? "active" : ""}`} onClick={() => { setSettingsSection(null); setKind("settings"); }}><NavIcon name="settings" />{t("Settings")}</button>
+      <div className="sidebar-foot"><span className="profile-avatar"><NavIcon name="user" /></span><div><strong>{t("Local library")}</strong><span>{t("Stored on this device")}</span></div></div>
     </aside>
     <main className="library-main"><div className="shell-topbar"><span>{t("Library")} / {t(title)}</span><GlobalSearch profileId={profileId} onSelect={handleGlobalSearchSelection} /><NotificationCenter profileId={profileId} onNavigate={handleNotificationNavigation} /><span className="offline-pill" role="status" title={nowPlaying}><i/> {trackerState === "PLAYING" || trackerState === "PAUSED" ? `${t(trackerState === "PLAYING" ? "Playing" : "Paused")}${nowPlaying ? `: ${nowPlaying}` : ""}` : trackerState === "DISABLED" ? t("Offline") : t(trackerState)}</span></div>{isCatalog && <><div className="catalog-period-tools">
       <label>{t("From")}<input type="date" value={start} onChange={event => { setStart(event.target.value); setPage(0); }} /></label>

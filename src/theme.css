@@ -6,6 +6,7 @@
   --app-border-strong: #444;
   --app-text: #fff;
   --app-muted: #a7a7a7;
+  --app-nav-text: #d0d0d0;
   --app-accent: #1ed760;
   --app-accent-foreground: #092410;
   --app-overlay: rgb(0 0 0 / 60%);
@@ -33,6 +34,7 @@
   --app-border-strong: #b8bec5;
   --app-text: #191b1e;
   --app-muted: #555c64;
+  --app-nav-text: #3a4046;
   --app-overlay: rgb(20 24 28 / 48%);
   --app-hero: #e4f4e9;
   --app-hero-muted: #385b45;
