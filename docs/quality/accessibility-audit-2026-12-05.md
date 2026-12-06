@@ -46,3 +46,5 @@ At a 320 CSS-pixel viewport, onboarding initially overflowed because ody impose
 At a 200% equivalent layout viewport (640 CSS pixels), onboarding measured document/body widths of 640px with no elements extending beyond the viewport. This is a viewport simulation in Edge, not a complete browser zoom review of every route.
 
 A live Edge keyboard pass on the onboarding welcome screen cycled focus through the language control and Get Started button, then returned to the start of the sequence. This check used CDP Tab key events; it does not assess spoken screen-reader output or every onboarding step.
+
+Automated axe coverage also includes the Library History route with its empty state rendered. As elsewhere, jsdom color contrast is excluded and this is not a screen-reader compatibility claim.
