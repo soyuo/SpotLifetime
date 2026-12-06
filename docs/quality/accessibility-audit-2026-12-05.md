@@ -60,3 +60,7 @@ axe-core 4.x (WCAG 2 A/AA and 2.1 AA rules) was run in headless Edge, with CSS a
 ### Settings sections axe run and visual check (2026-12-07)
 
 axe-core (WCAG 2 A/AA and 2.1 AA, color contrast enabled) was run in headless Edge against each of the seven Settings sections (General, Appearance, Spotify Connection, Statistics, Live Tracking, Privacy & Storage, About) in dark and light themes with mocked local data at 1440x900, and reported no violations. Screenshots of Spotify Connection, Privacy & Storage and the Korean About section were reviewed; the Spotify Connection text ran its link into the sentence and its two action buttons were spaced as a three-column grid, both fixed. This run used the default accent, English for the axe pass, and did not cover dialogs, hover/focus states, other accents or screen-reader output, so it does not establish WCAG AA conformance.
+
+### Accent color contrast run (2026-12-07)
+
+axe-core color-contrast was run in headless Edge for all four accents (green, blue, purple, orange) in dark and light themes across Overview, Tracks, Artists, Albums, Analytics, History, Replay and Settings with mocked rows at 1440x900. The only failure was the artist card rank in dark blue (3.69:1) and dark purple (4.11:1) on the cover background; the rank now uses the primary text color in every theme, and no color-contrast violations remained. Dialogs, hover and focus states, Korean contrast and screen-reader output were not covered, so this does not establish WCAG AA conformance.
