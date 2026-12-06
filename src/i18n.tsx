@@ -65,6 +65,7 @@ const korean: Record<string, string> = {
   "System": "시스템 설정",
   "Time format": "시간 형식",
   "Statistics": "통계",
+  "Spotify Connection": "Spotify 연결",
   "Choose how clock times are shown.": "시계 시간 표시 방식을 선택합니다.",
   "Choose how listening time is shown.": "청취 시간 표시 방식을 선택합니다.",
   "Hours": "시간",

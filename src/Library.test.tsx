@@ -1,12 +1,13 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import axe from "axe-core";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LanguageContext, type AppLanguage } from "./i18n";
 import Library from "./Library";
 import { defaultAppearance } from "./appearance";
 import { PreferencesContext } from "./preferences";
+import { SpotifyContext } from "./spotify";
 
 const { invokeMock, isTauriMock } = vi.hoisted(() => ({
   invokeMock: vi.fn(),
@@ -202,6 +203,24 @@ describe("library workflows", () => {
     await user.click(screen.getByRole("button", { name: "days" }));
     expect(setPreference).toHaveBeenCalledWith("time-format", "12h");
     expect(setPreference).toHaveBeenCalledWith("listening-unit", "days");
+  });
+
+  it("manages the Spotify connection from Settings", async () => {
+    const user = userEvent.setup();
+    isTauriMock.mockReturnValue(true);
+    invokeMock.mockImplementation((command: string) => Promise.resolve(command === "get_desktop_settings" ? { closeToTray: false, launchOnStartup: false } : []));
+    const spotify = { clientId: "abc", setClientId: vi.fn(), trackingEnabled: false, setTrackingEnabled: vi.fn(), busy: false, message: "", connect: vi.fn(), disconnect: vi.fn() };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><LanguageContext.Provider value={{ language: "en", changeLanguage: vi.fn() }}><SpotifyContext.Provider value={spotify}><Library theme="dark" appearanceOptions={defaultAppearance} onAppearanceChange={vi.fn()} onThemeChange={vi.fn()} /></SpotifyContext.Provider></LanguageContext.Provider></QueryClientProvider>);
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    await user.type(screen.getByRole("combobox", { name: "Search everything" }), "Appearance");
+    await user.click(await screen.findByRole("option"));
+    await user.click(await screen.findByRole("button", { name: "Spotify Connection" }));
+    expect((screen.getByLabelText("Spotify app client ID") as HTMLInputElement).value).toBe("abc");
+    await user.click(screen.getByRole("checkbox"));
+    await user.click(within(document.querySelector('[data-settings-section="spotify"]') as HTMLElement).getByRole("button", { name: "Connect Spotify" }));
+    expect(spotify.setTrackingEnabled).toHaveBeenCalledWith(true);
+    expect(spotify.connect).toHaveBeenCalled();
   });
 
   it.each([
