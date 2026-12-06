@@ -181,6 +181,8 @@ pub struct CurrentPlayback {
     pub artist: Option<String>,
     pub uri: Option<String>,
     pub device_id: Option<String>,
+    #[serde(skip)]
+    pub album: Option<PlaybackAlbum>,
 }
 
 fn retry_after_seconds(header: Option<&str>) -> u64 {
@@ -208,6 +210,14 @@ struct PlaybackItem {
     name: String,
     artists: Vec<PlaybackArtist>,
     uri: String,
+    album: Option<PlaybackAlbum>,
+}
+
+#[derive(Deserialize, Debug, Clone)]
+pub struct PlaybackAlbum {
+    pub uri: String,
+    pub name: String,
+    pub album_type: String,
 }
 
 #[derive(Deserialize, Debug)]
@@ -319,6 +329,7 @@ pub async fn current_playback(client_id: &str) -> Result<Option<CurrentPlayback>
                 .collect::<Vec<_>>()
                 .join(", ")
         }),
+        album: item.as_ref().and_then(|item| item.album.clone()),
         uri: item.map(|item| item.uri),
         device_id,
     }))
@@ -339,6 +350,7 @@ pub struct RecentPlay {
     pub uri: String,
     pub title: String,
     pub played_at: String,
+    pub album: Option<PlaybackAlbum>,
 }
 
 async fn fetch_recently_played(
@@ -378,6 +390,7 @@ async fn fetch_recently_played(
             uri: item.track.uri,
             title: item.track.name,
             played_at: item.played_at,
+            album: item.track.album,
         })
         .collect())
 }
@@ -473,13 +486,14 @@ mod tests {
         let endpoint = mock_playback_server(
             "200 OK",
             "Content-Type: application/json\r\n",
-            r#"{"items":[{"played_at":"2026-12-06T10:00:00.000Z","track":{"name":"Track","artists":[{"name":"Artist"}],"uri":"spotify:track:one"}}]}"#,
+            r#"{"items":[{"played_at":"2026-12-06T10:00:00.000Z","track":{"name":"Track","artists":[{"name":"Artist"}],"uri":"spotify:track:one","album":{"uri":"spotify:album:one","name":"Album","album_type":"single"}}}]}"#,
         )
         .await;
         let plays = fetch_recently_played(&endpoint, "token").await.unwrap();
         assert_eq!(plays.len(), 1);
         assert_eq!(plays[0].uri, "spotify:track:one");
         assert_eq!(plays[0].played_at, "2026-12-06T10:00:00.000Z");
+        assert_eq!(plays[0].album.as_ref().unwrap().album_type, "single");
     }
 
     #[tokio::test]

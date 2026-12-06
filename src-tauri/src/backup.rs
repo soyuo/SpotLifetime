@@ -192,7 +192,7 @@ pub fn restore(database_path: &Path, bytes: &[u8]) -> Result<String, String> {
             )
         })
         .map_err(|e| e.to_string())?;
-    if !(2..=10).contains(&version) {
+    if !(2..=11).contains(&version) {
         return Err("Backup database schema is not supported by this app".into());
     }
     let _: crate::database::AppSettings =
@@ -250,6 +250,11 @@ pub fn restore(database_path: &Path, bytes: &[u8]) -> Result<String, String> {
             .execute_batch(
                 "ALTER TABLE restored.live_sessions ADD COLUMN device_id TEXT NOT NULL DEFAULT ''",
             )
+            .map_err(|e| e.to_string())?;
+    }
+    if version < 11 {
+        connection
+            .execute_batch("ALTER TABLE restored.albums ADD COLUMN album_type TEXT")
             .map_err(|e| e.to_string())?;
     }
     let transaction = connection
