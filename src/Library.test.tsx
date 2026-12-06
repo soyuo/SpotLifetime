@@ -52,6 +52,15 @@ describe("library workflows", () => {
     expect(results.violations.map(violation => ({ id: violation.id, html: violation.nodes.map(node => node.html), summary: violation.nodes.map(node => node.failureSummary) }))).toEqual([]);
   });
 
+  it("has no automated axe violations on the History screen", async () => {
+    invokeMock.mockResolvedValue([]);
+    renderLibrary();
+    await userEvent.setup().click(screen.getByRole("button", { name: /History/ }));
+    await screen.findByText("No history yet");
+    const results = await axe.run(document.body, { rules: { "color-contrast": { enabled: false } } });
+    expect(results.violations.map(violation => ({ id: violation.id, nodes: violation.nodes.map(node => node.html) }))).toEqual([]);
+  });
+
   it("navigates to history and applies search and status filters to the local query", async () => {
     const user = userEvent.setup();
     invokeMock.mockResolvedValue([]);
