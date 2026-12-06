@@ -13,6 +13,19 @@ pub struct AppSettings {
     pub appearance_options: String,
 }
 
+#[derive(serde::Serialize, serde::Deserialize, sqlx::FromRow)]
+#[serde(rename_all = "camelCase")]
+pub struct Notification {
+    pub id: String,
+    pub profile_id: String,
+    pub category: String,
+    pub title: String,
+    pub message: String,
+    pub related_route: Option<String>,
+    pub created_at: String,
+    pub read_at: Option<String>,
+}
+
 pub async fn read_app_settings(pool: &SqlitePool) -> Result<AppSettings, String> {
     let settings = sqlx::query_as::<_, (String, String)>(
         "SELECT key, value FROM app_settings WHERE key IN ('theme','time-format','listening-unit','language','spotify-client-id','spotify-live-tracking','close-to-tray','appearance-options')",
@@ -2256,6 +2269,91 @@ pub async fn listening_statistics(
     })
 }
 
+pub async fn list_notifications(
+    pool: &SqlitePool,
+    profile_id: &str,
+) -> Result<Vec<Notification>, String> {
+    sqlx::query_as::<_, Notification>("SELECT id, profile_id, category, title, message, related_route, created_at, read_at FROM notifications WHERE profile_id = ? ORDER BY created_at DESC, id DESC LIMIT 100")
+        .bind(profile_id)
+        .fetch_all(pool)
+        .await
+        .map_err(|error| error.to_string())
+}
+
+pub async fn unread_notification_count(pool: &SqlitePool, profile_id: &str) -> Result<i64, String> {
+    sqlx::query_scalar(
+        "SELECT COUNT(*) FROM notifications WHERE profile_id = ? AND read_at IS NULL",
+    )
+    .bind(profile_id)
+    .fetch_one(pool)
+    .await
+    .map_err(|error| error.to_string())
+}
+
+pub async fn create_notification(
+    pool: &SqlitePool,
+    profile_id: &str,
+    category: &str,
+    title: &str,
+    message: &str,
+    related_route: Option<&str>,
+    event_key: Option<&str>,
+) -> Result<(), String> {
+    sqlx::query("INSERT INTO notifications(id, profile_id, category, title, message, related_route, event_key) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(profile_id, event_key) WHERE event_key IS NOT NULL DO UPDATE SET category=excluded.category, title=excluded.title, message=excluded.message, related_route=excluded.related_route, created_at=CURRENT_TIMESTAMP, read_at=NULL")
+        .bind(uuid::Uuid::new_v4().to_string())
+        .bind(profile_id)
+        .bind(category)
+        .bind(title)
+        .bind(message)
+        .bind(related_route)
+        .bind(event_key)
+        .execute(pool)
+        .await
+        .map_err(|error| error.to_string())?;
+    sqlx::query("DELETE FROM notifications WHERE profile_id = ? AND id NOT IN (SELECT id FROM notifications WHERE profile_id = ? ORDER BY created_at DESC, id DESC LIMIT 100)")
+        .bind(profile_id)
+        .bind(profile_id)
+        .execute(pool)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+
+pub async fn set_notification_read(
+    pool: &SqlitePool,
+    profile_id: &str,
+    id: Option<&str>,
+) -> Result<(), String> {
+    let result = if let Some(id) = id {
+        sqlx::query("UPDATE notifications SET read_at = COALESCE(read_at, CURRENT_TIMESTAMP) WHERE profile_id = ? AND id = ?")
+            .bind(profile_id).bind(id).execute(pool).await
+    } else {
+        sqlx::query("UPDATE notifications SET read_at = COALESCE(read_at, CURRENT_TIMESTAMP) WHERE profile_id = ? AND read_at IS NULL")
+            .bind(profile_id).execute(pool).await
+    };
+    result.map(|_| ()).map_err(|error| error.to_string())
+}
+
+pub async fn delete_notifications(
+    pool: &SqlitePool,
+    profile_id: &str,
+    id: Option<&str>,
+) -> Result<(), String> {
+    let result = if let Some(id) = id {
+        sqlx::query("DELETE FROM notifications WHERE profile_id = ? AND id = ?")
+            .bind(profile_id)
+            .bind(id)
+            .execute(pool)
+            .await
+    } else {
+        sqlx::query("DELETE FROM notifications WHERE profile_id = ?")
+            .bind(profile_id)
+            .execute(pool)
+            .await
+    };
+    result.map(|_| ()).map_err(|error| error.to_string())
+}
+
 pub async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::Error> {
     let mut tx = pool.begin().await?;
     sqlx::query("CREATE TABLE IF NOT EXISTS schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)")
@@ -2325,6 +2423,20 @@ pub async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::Error> {
             .execute(&mut *tx)
             .await?;
         sqlx::query("INSERT INTO schema_migrations(version) VALUES (9)")
+            .execute(&mut *tx)
+            .await?;
+    }
+    if version < 10 {
+        sqlx::query("CREATE TABLE notifications (id TEXT PRIMARY KEY NOT NULL, profile_id TEXT NOT NULL REFERENCES profiles(id) ON DELETE CASCADE, category TEXT NOT NULL, title TEXT NOT NULL, message TEXT NOT NULL, related_route TEXT, event_key TEXT, created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP, read_at TEXT)")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("CREATE INDEX notifications_profile_created ON notifications(profile_id, created_at DESC)")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("CREATE UNIQUE INDEX notifications_profile_event ON notifications(profile_id, event_key) WHERE event_key IS NOT NULL")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("INSERT INTO schema_migrations(version) VALUES (10)")
             .execute(&mut *tx)
             .await?;
     }
@@ -3173,7 +3285,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(index_count, 1);
-        assert_eq!(version, 9);
+        assert_eq!(version, 10);
     }
 
     #[tokio::test]
@@ -4011,5 +4123,75 @@ mod tests {
                 .await
                 .is_err()
         );
+    }
+    #[tokio::test]
+    async fn notifications_are_profile_scoped_bounded_idempotent_and_mutable() {
+        let pool = memory_db().await;
+        migrate(&pool).await.unwrap();
+        create_profile(&pool, "p", "Primary").await.unwrap();
+        create_profile(&pool, "q", "Secondary").await.unwrap();
+        create_notification(
+            &pool,
+            "p",
+            "import",
+            "Import complete",
+            "Added 3 records",
+            Some("history"),
+            Some("import:1"),
+        )
+        .await
+        .unwrap();
+        create_notification(
+            &pool,
+            "p",
+            "import",
+            "Import complete",
+            "Added 2 records",
+            Some("history"),
+            Some("import:1"),
+        )
+        .await
+        .unwrap();
+        create_notification(
+            &pool,
+            "q",
+            "backup",
+            "Backup complete",
+            "Saved archive",
+            Some("settings"),
+            Some("backup:1"),
+        )
+        .await
+        .unwrap();
+
+        let primary = list_notifications(&pool, "p").await.unwrap();
+        assert_eq!(primary.len(), 1);
+        assert_eq!(primary[0].message, "Added 2 records");
+        assert_eq!(unread_notification_count(&pool, "p").await.unwrap(), 1);
+        assert_eq!(unread_notification_count(&pool, "q").await.unwrap(), 1);
+        set_notification_read(&pool, "p", primary.first().map(|n| n.id.as_str()))
+            .await
+            .unwrap();
+        assert_eq!(unread_notification_count(&pool, "p").await.unwrap(), 0);
+        delete_notifications(&pool, "p", None).await.unwrap();
+        assert!(list_notifications(&pool, "p").await.unwrap().is_empty());
+        assert_eq!(list_notifications(&pool, "q").await.unwrap().len(), 1);
+
+        for index in 0..105 {
+            create_notification(
+                &pool,
+                "p",
+                "backup",
+                "Backup complete",
+                "Saved archive",
+                Some("settings"),
+                Some(&format!("backup:{index}")),
+            )
+            .await
+            .unwrap();
+        }
+        let retained = list_notifications(&pool, "p").await.unwrap();
+        assert_eq!(retained.len(), 100);
+        assert_eq!(unread_notification_count(&pool, "p").await.unwrap(), 100);
     }
 }
