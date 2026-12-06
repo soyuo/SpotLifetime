@@ -16,12 +16,12 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock, isTauri: isTauriMoc
 vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn(), open: vi.fn() }));
 vi.mock("./UpdaterSettings", () => ({ UpdaterSettings: () => null }));
 
-function renderLibrary(language: AppLanguage = "en") {
+function renderLibrary(language: AppLanguage = "en", playback: { trackerState?: string; nowPlaying?: string } = {}) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <LanguageContext.Provider value={{ language, changeLanguage: vi.fn() }}>
-        <Library theme="dark" appearanceOptions={defaultAppearance} onAppearanceChange={vi.fn()} onThemeChange={vi.fn()} />
+        <Library {...playback} theme="dark" appearanceOptions={defaultAppearance} onAppearanceChange={vi.fn()} onThemeChange={vi.fn()} />
       </LanguageContext.Provider>
     </QueryClientProvider>,
   );
@@ -34,6 +34,12 @@ describe("library workflows", () => {
     isTauriMock.mockReturnValue(true);
   });
   afterEach(cleanup);
+
+  it("shows the current Spotify playback state in the top bar", () => {
+    invokeMock.mockResolvedValue([]);
+    renderLibrary("en", { trackerState: "PLAYING", nowPlaying: "Song — Artist" });
+    expect(screen.getByText("Playing: Song — Artist")).toBeTruthy();
+  });
 
   it("has no automated axe violations on the Overview screen", async () => {
     invokeMock.mockImplementation((command: string) => {
