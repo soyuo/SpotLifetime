@@ -313,7 +313,7 @@ async fn create_scheduled_backup(
 }
 
 pub fn start_scheduler(pool: SqlitePool, database_path: PathBuf, jobs: JobManager) {
-    tokio::spawn(async move {
+    tauri::async_runtime::spawn(async move {
         let mut interval = tokio::time::interval(Duration::from_secs(30));
         interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
         let _ = sqlx::query("DELETE FROM app_settings WHERE key='automatic-backup-active-job-id'")
