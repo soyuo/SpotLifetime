@@ -104,6 +104,14 @@ describe("library workflows", () => {
     });
   });
 
+  it("shows the album type on album cards", async () => {
+    invokeMock.mockImplementation((command: string, args?: { kind?: string }) =>
+      Promise.resolve(command === "get_catalog_page" && args?.kind === "albums" ? [{ mediaId: 1, title: "Album One", plays: 3, listeningMs: 600000, albumType: "single" }] : []));
+    renderLibrary();
+    await userEvent.setup().click(screen.getByRole("button", { name: /^Albums$/ }));
+    expect(await screen.findByText("Single")).toBeTruthy();
+  });
+
   it("opens the history export dialog from a global search action", async () => {
     const user = userEvent.setup();
     invokeMock.mockImplementation((command: string) => {

@@ -167,6 +167,8 @@ const korean: Record<string, string> = {
   "Tracks": "트랙",
   "Artists": "아티스트",
   "Albums": "앨범",
+  "Single": "싱글",
+  "Compilation": "컴필레이션",
   "Analytics": "분석",
   "Replay": "리플레이",
   "Settings": "설정",
