@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { useI18n } from "./i18n";
+import { usePreferences } from "./preferences";
 import type { AppearancePreferences } from "./appearance";
 import "./overview.css";
 
@@ -93,10 +94,11 @@ function formatDuration(ms: number) {
 
 export default function Overview({ profileId, preferences }: { profileId: string; preferences: AppearancePreferences }) {
   const { t } = useI18n();
+  const { listeningUnit } = usePreferences();
   const currentYear = new Date().getUTCFullYear();
   const [selectedYear, setSelectedYear] = useState(currentYear);
   const query = useQuery({ queryKey: ["overview", profileId, selectedYear], queryFn: () => loadOverview(profileId, selectedYear), staleTime: 60_000 });
-  const [unit, setUnit] = useState<"minutes" | "hours" | "days" | "years">("minutes");
+  const [unit, setUnit] = useState<"minutes" | "hours" | "days" | "years">(listeningUnit);
   if (query.isPending) return <section className="overview-state" role="status">{t("Loading your overview")}</section>;
   if (query.isError) return <section className="overview-state" role="alert"><strong>{t("Couldn’t load your overview")}</strong><span>{query.error.message}</span><button onClick={() => query.refetch()}>{t("Try again")}</button></section>;
   const data = query.data;

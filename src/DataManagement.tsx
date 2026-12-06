@@ -9,6 +9,7 @@ import { UpdaterSettings } from "./UpdaterSettings";
 import { appearanceThemes, type AppearanceTheme } from "./theme";
 import { accentColors, dashboardCards, defaultAppearance, type AppearancePreferences, type DashboardCard } from "./appearance";
 import { useDialogFocus } from "./useDialogFocus";
+import { usePreferences } from "./preferences";
 
 type Profile = { id: string; name: string };
 type ImportFile = { id: string; filename: string; importedAt: string; recordCount: number; totalCount: number; insertedCount: number; duplicateCount: number; errorCount: number; reconciledCount: number; status: string; errorDetails: string | null };
@@ -28,12 +29,13 @@ type ReconciliationItem = {
 type ReconciliationPreview = { profileId: string; officialStreamId: number; estimatedStreamId: number; outcome: string; confirmedBefore: number; estimatedBefore: number; reconciledBefore: number; confirmedAfter: number; estimatedAfter: number; reconciledAfter: number };
 type DuplicateCluster = { profileId: string; fingerprint: string; occurrenceCount: number; firstSeen: string; lastSeen: string; sources: string; provenance: string };
 
-const settingsSections = ["general", "appearance", "tracking"] as const;
+const settingsSections = ["general", "appearance", "statistics", "tracking"] as const;
 type SettingsSection = (typeof settingsSections)[number];
-const settingsSectionLabels: Record<SettingsSection, string> = { general: "General", appearance: "Appearance", tracking: "Live Tracking" };
+const settingsSectionLabels: Record<SettingsSection, string> = { general: "General", appearance: "Appearance", statistics: "Statistics", tracking: "Live Tracking" };
 
 export default function DataManagement({ profileId, onProfileChange, theme, appearanceOptions, onAppearanceChange, onThemeChange, page, globalAction = null, settingsSection = null, onGlobalActionHandled }: { page: "data" | "settings"; profileId: string; onProfileChange: (id: string) => void; theme: AppearanceTheme; appearanceOptions: AppearancePreferences; onAppearanceChange: (theme: AppearancePreferences) => void; onThemeChange: (theme: AppearanceTheme) => void; globalAction?: { id: string; action: "import" | "export" } | null; settingsSection?: "appearance" | null; onGlobalActionHandled?: () => void }) {
   const { language, changeLanguage, t } = useI18n();
+  const { timeFormat, listeningUnit, setPreference } = usePreferences();
   const client = useQueryClient();
   const [section, setSection] = useState<SettingsSection>("general");
   const profiles = useQuery({ queryKey: ["local-profiles"], queryFn: () => isTauri() ? invoke<Profile[]>("list_local_profiles") : Promise.reject(new Error(t("Open SpotLifetime to manage local data."))) });
@@ -277,6 +279,10 @@ export default function DataManagement({ profileId, onProfileChange, theme, appe
       <label className="desktop-setting-row"><span><strong>{t("Album covers")}</strong><small>{t("Show or hide cover placeholders.")}</small></span><input aria-label={t("Album covers")} type="checkbox" checked={appearanceOptions.albumCovers} onChange={event => onAppearanceChange({ ...appearanceOptions, albumCovers: event.target.checked })} /></label>
       <fieldset className="dashboard-preferences"><legend>{t("Overview cards")}</legend>{dashboardCards.map(card => { const visible = appearanceOptions.dashboard.includes(card); const index = appearanceOptions.dashboard.indexOf(card); const label = t(({ activity: "Listening Activity", rankings: "Top Tracks, Artists and Albums", heatmap: "Activity Heatmap", highlights: "Listening Highlights", recent: "Recent History" } as Record<DashboardCard, string>)[card]); return <div className="desktop-setting-row" key={card}><label><input type="checkbox" checked={visible} aria-label={`${t("Show")} ${label}`} onChange={event => onAppearanceChange({ ...appearanceOptions, dashboard: event.target.checked ? [...appearanceOptions.dashboard, card] : appearanceOptions.dashboard.filter(item => item !== card) })} />{label}</label>{visible && <span><button type="button" aria-label={`${t("Move up")} ${label}`} disabled={index === 0} onClick={() => { const dashboard = [...appearanceOptions.dashboard]; [dashboard[index - 1], dashboard[index]] = [dashboard[index], dashboard[index - 1]]; onAppearanceChange({ ...appearanceOptions, dashboard }); }}>↑</button><button type="button" aria-label={`${t("Move down")} ${label}`} disabled={index === appearanceOptions.dashboard.length - 1} onClick={() => { const dashboard = [...appearanceOptions.dashboard]; [dashboard[index], dashboard[index + 1]] = [dashboard[index + 1], dashboard[index]]; onAppearanceChange({ ...appearanceOptions, dashboard }); }}>↓</button></span>}</div>; })}</fieldset>
       <button type="button" onClick={() => { onAppearanceChange(defaultAppearance); onThemeChange("dark"); }}>{t("Reset appearance")}</button>
+    </div>}
+    {section === "statistics" && <div className="management-card" data-settings-section="statistics"><h2>{t("Statistics")}</h2>
+      <div className="desktop-setting-row"><span><strong>{t("Time format")}</strong><small>{t("Choose how clock times are shown.")}</small></span><div className="segmented" role="group" aria-label={t("Time format")}>{["12h", "24h"].map(value => <button key={value} type="button" aria-pressed={timeFormat === value} onClick={() => setPreference("time-format", value)}>{value}</button>)}</div></div>
+      <div className="desktop-setting-row"><span><strong>{t("Listening time unit")}</strong><small>{t("Choose how listening time is shown.")}</small></span><div className="segmented" role="group" aria-label={t("Listening time unit")}>{["minutes", "hours", "days"].map(value => <button key={value} type="button" aria-pressed={listeningUnit === value} onClick={() => setPreference("listening-unit", value)}>{t(value)}</button>)}</div></div>
     </div>}
     {section === "general" && <><UpdaterSettings profileId={profileId} />
     <div className="management-card"><label className="desktop-setting-row"><span><strong>{t("Language")}</strong><small>{t("Choose the interface language.")}</small></span><select aria-label={t("Language")} value={language} onChange={event => { if (isAppLanguage(event.target.value)) changeLanguage(event.target.value); }}><option value="en">{t("English")}</option><option value="ko">{t("Korean")}</option></select></label></div></>}
