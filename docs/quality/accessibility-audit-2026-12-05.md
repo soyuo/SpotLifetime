@@ -48,3 +48,7 @@ At a 200% equivalent layout viewport (640 CSS pixels), onboarding measured docum
 A live Edge keyboard pass on the onboarding welcome screen cycled focus through the language control and Get Started button, then returned to the start of the sequence. This check used CDP Tab key events; it does not assess spoken screen-reader output or every onboarding step.
 
 Automated axe coverage also includes the Library History route with its empty state rendered. As elsewhere, jsdom color contrast is excluded and this is not a screen-reader compatibility claim.
+
+### Settings route viewport and keyboard check (2026-12-06)
+
+In Edge, the Settings route was measured at a 320 CSS-pixel viewport: `window.innerWidth`, document width, and body width were all 320px, with no inspected element extending beyond the viewport. A Tab pass reached the eight sidebar route buttons in sequence; each focused button had a computed `outline-style: solid`. This browser preview does not exercise native Tauri dialogs or establish spoken screen-reader output, and it is not a full route-by-route reflow or browser zoom audit.
