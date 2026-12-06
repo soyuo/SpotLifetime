@@ -3,6 +3,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import Library from "./Library";
+import { PreferencesContext } from "./preferences";
 import { LanguageContext, isAppLanguage, translate, type AppLanguage, useI18n } from "./i18n";
 import { appearanceThemes, isAppearanceTheme, resolveTheme, type AppearanceTheme } from "./theme";
 import { readAppearance } from "./appearance";
@@ -252,7 +253,7 @@ function App() {
 
   const trackerState = !trackingEnabled ? "DISABLED" : /rate limited/i.test(status) ? "RATE_LIMITED" : /reconnect|not connected/i.test(status) ? "DISCONNECTED" : /network|failed to fetch|timed out/i.test(status) ? "OFFLINE" : spotifyPlayback?.state ?? "IDLE";
 
-  if (showLibrary) return <LanguageContext.Provider value={languageContext}><Library trackerState={trackerState} nowPlaying={spotifyPlayback ? [spotifyPlayback.title, spotifyPlayback.artist].filter(Boolean).join(" — ") : ""} openSettingsSignal={openSettingsSignal} theme={theme} appearanceOptions={appearanceOptions} onAppearanceChange={changeAppearanceOptions} onThemeChange={(next) => { setTheme(next); persistSetting("theme", next); }} /></LanguageContext.Provider>;
+  if (showLibrary) return <LanguageContext.Provider value={languageContext}><PreferencesContext.Provider value={{ timeFormat: timeFormat === "12h" ? "12h" : "24h", listeningUnit: timeUnit === "hours" || timeUnit === "days" ? timeUnit : "minutes", setPreference: (key, value) => { if (key === "time-format") setTimeFormat(value); else setTimeUnit(value); persistSetting(key, value); } }}><Library trackerState={trackerState} nowPlaying={spotifyPlayback ? [spotifyPlayback.title, spotifyPlayback.artist].filter(Boolean).join(" — ") : ""} openSettingsSignal={openSettingsSignal} theme={theme} appearanceOptions={appearanceOptions} onAppearanceChange={changeAppearanceOptions} onThemeChange={(next) => { setTheme(next); persistSetting("theme", next); }} /></PreferencesContext.Provider></LanguageContext.Provider>;
 
   return (
     <LanguageContext.Provider value={languageContext}>

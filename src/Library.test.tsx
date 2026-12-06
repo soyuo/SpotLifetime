@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { LanguageContext, type AppLanguage } from "./i18n";
 import Library from "./Library";
 import { defaultAppearance } from "./appearance";
+import { PreferencesContext } from "./preferences";
 
 const { invokeMock, isTauriMock } = vi.hoisted(() => ({
   invokeMock: vi.fn(),
@@ -16,12 +17,14 @@ vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock, isTauri: isTauriMoc
 vi.mock("@tauri-apps/plugin-dialog", () => ({ save: vi.fn(), open: vi.fn() }));
 vi.mock("./UpdaterSettings", () => ({ UpdaterSettings: () => null }));
 
-function renderLibrary(language: AppLanguage = "en", playback: { trackerState?: string; nowPlaying?: string } = {}) {
+function renderLibrary(language: AppLanguage = "en", playback: { trackerState?: string; nowPlaying?: string } = {}, setPreference = vi.fn()) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={client}>
       <LanguageContext.Provider value={{ language, changeLanguage: vi.fn() }}>
-        <Library {...playback} theme="dark" appearanceOptions={defaultAppearance} onAppearanceChange={vi.fn()} onThemeChange={vi.fn()} />
+        <PreferencesContext.Provider value={{ timeFormat: "24h", listeningUnit: "minutes", setPreference }}>
+          <Library {...playback} theme="dark" appearanceOptions={defaultAppearance} onAppearanceChange={vi.fn()} onThemeChange={vi.fn()} />
+        </PreferencesContext.Provider>
       </LanguageContext.Provider>
     </QueryClientProvider>,
   );
@@ -183,6 +186,22 @@ describe("library workflows", () => {
     await user.click(await screen.findByRole("option"));
     expect(await screen.findByRole("heading", { name: "Appearance", level: 2 })).toBeTruthy();
     expect(document.querySelector('[data-settings-section="appearance"]')).toBeTruthy();
+  });
+
+  it("saves time format and listening unit from the Statistics settings", async () => {
+    const user = userEvent.setup();
+    isTauriMock.mockReturnValue(true);
+    invokeMock.mockImplementation((command: string) => Promise.resolve(command === "get_desktop_settings" ? { closeToTray: false, launchOnStartup: false } : []));
+    const setPreference = vi.fn();
+    renderLibrary("en", {}, setPreference);
+    fireEvent.keyDown(window, { key: "k", ctrlKey: true });
+    await user.type(screen.getByRole("combobox", { name: "Search everything" }), "Appearance");
+    await user.click(await screen.findByRole("option"));
+    await user.click(await screen.findByRole("button", { name: "Statistics" }));
+    await user.click(screen.getByRole("button", { name: "12h" }));
+    await user.click(screen.getByRole("button", { name: "days" }));
+    expect(setPreference).toHaveBeenCalledWith("time-format", "12h");
+    expect(setPreference).toHaveBeenCalledWith("listening-unit", "days");
   });
 
   it.each([
