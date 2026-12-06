@@ -112,6 +112,15 @@ describe("library workflows", () => {
     expect(await screen.findByText("Single")).toBeTruthy();
   });
 
+  it("shows the album cover image on album cards", async () => {
+    invokeMock.mockImplementation((command: string, args?: { kind?: string }) =>
+      Promise.resolve(command === "get_catalog_page" && args?.kind === "albums" ? [{ mediaId: 1, title: "Album One", plays: 3, listeningMs: 600000, imageUrl: "https://i.scdn.co/image/a" }] : []));
+    const { container } = renderLibrary();
+    await userEvent.setup().click(screen.getByRole("button", { name: /^Albums$/ }));
+    await screen.findByText("Album One");
+    expect(container.querySelector(".media-cover img")?.getAttribute("src")).toBe("https://i.scdn.co/image/a");
+  });
+
   it("opens the history export dialog from a global search action", async () => {
     const user = userEvent.setup();
     invokeMock.mockImplementation((command: string) => {

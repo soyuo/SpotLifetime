@@ -586,14 +586,15 @@ pub async fn save_album_metadata(
     track_uri: &str,
     album: &crate::spotify_auth::PlaybackAlbum,
 ) -> Result<(), String> {
-    let updated = sqlx::query("UPDATE albums SET spotify_uri=?1, album_type=?2 WHERE spotify_uri=?1 OR (spotify_uri IS NULL AND name=?3)")
-        .bind(&album.uri).bind(&album.album_type).bind(&album.name)
+    let updated = sqlx::query("UPDATE albums SET spotify_uri=?1, album_type=?2, image_path=?4 WHERE spotify_uri=?1 OR (spotify_uri IS NULL AND name=?3)")
+        .bind(&album.uri).bind(&album.album_type).bind(&album.name).bind(&album.image_url)
         .execute(&mut *tx).await.map_err(|e| e.to_string())?;
     if updated.rows_affected() == 0 {
-        sqlx::query("INSERT INTO albums(spotify_uri,name,album_type) VALUES(?,?,?)")
+        sqlx::query("INSERT INTO albums(spotify_uri,name,album_type,image_path) VALUES(?,?,?,?)")
             .bind(&album.uri)
             .bind(&album.name)
             .bind(&album.album_type)
+            .bind(&album.image_url)
             .execute(&mut *tx)
             .await
             .map_err(|e| e.to_string())?;
@@ -1747,6 +1748,7 @@ pub struct CatalogItem {
     pub listening_days: Option<i64>,
     pub spotify_uri: Option<String>,
     pub album_type: Option<String>,
+    pub image_url: Option<String>,
 }
 
 #[derive(Debug, serde::Serialize, PartialEq, Eq)]
@@ -2067,13 +2069,13 @@ pub async fn catalog_page(
         ensure_analytics_rollups(pool, profile_id).await?;
         let sql = match kind {
             "tracks" => format!(
-                "SELECT m.id,m.title,stats.plays,stats.listening_ms,al.name,(SELECT group_concat(a.name, ', ') FROM media_artists ma JOIN artists a ON a.id=ma.artist_id WHERE ma.media_id=m.id ORDER BY ma.credit_order),stats.listening_ms/NULLIF(stats.plays,0),stats.skipped*100/NULLIF(stats.plays,0),stats.first_played,stats.last_played,stats.listening_days,m.spotify_uri,NULL FROM profile_media_stats stats JOIN media_items m ON m.id=stats.media_id LEFT JOIN albums al ON al.id=m.album_id WHERE stats.profile_id=? AND m.media_type='MUSIC' AND m.title LIKE ? ORDER BY {sort} LIMIT ? OFFSET ?"
+                "SELECT m.id,m.title,stats.plays,stats.listening_ms,al.name,(SELECT group_concat(a.name, ', ') FROM media_artists ma JOIN artists a ON a.id=ma.artist_id WHERE ma.media_id=m.id ORDER BY ma.credit_order),stats.listening_ms/NULLIF(stats.plays,0),stats.skipped*100/NULLIF(stats.plays,0),stats.first_played,stats.last_played,stats.listening_days,m.spotify_uri,NULL,al.image_path FROM profile_media_stats stats JOIN media_items m ON m.id=stats.media_id LEFT JOIN albums al ON al.id=m.album_id WHERE stats.profile_id=? AND m.media_type='MUSIC' AND m.title LIKE ? ORDER BY {sort} LIMIT ? OFFSET ?"
             ),
             "artists" => format!(
-                "SELECT a.id,a.name,SUM(stats.plays),SUM(stats.listening_ms),NULL,NULL,SUM(stats.listening_ms)/NULLIF(SUM(stats.plays),0),SUM(stats.skipped)*100/NULLIF(SUM(stats.plays),0),MIN(stats.first_played),MAX(stats.last_played),NULL,NULL,NULL FROM profile_media_stats stats JOIN media_artists ma ON ma.media_id=stats.media_id JOIN artists a ON a.id=ma.artist_id WHERE stats.profile_id=? AND a.name LIKE ? GROUP BY a.id,a.name ORDER BY {sort} LIMIT ? OFFSET ?"
+                "SELECT a.id,a.name,SUM(stats.plays),SUM(stats.listening_ms),NULL,NULL,SUM(stats.listening_ms)/NULLIF(SUM(stats.plays),0),SUM(stats.skipped)*100/NULLIF(SUM(stats.plays),0),MIN(stats.first_played),MAX(stats.last_played),NULL,NULL,NULL,NULL FROM profile_media_stats stats JOIN media_artists ma ON ma.media_id=stats.media_id JOIN artists a ON a.id=ma.artist_id WHERE stats.profile_id=? AND a.name LIKE ? GROUP BY a.id,a.name ORDER BY {sort} LIMIT ? OFFSET ?"
             ),
             _ => format!(
-                "SELECT a.id,a.name,SUM(stats.plays),SUM(stats.listening_ms),NULL,NULL,SUM(stats.listening_ms)/NULLIF(SUM(stats.plays),0),SUM(stats.skipped)*100/NULLIF(SUM(stats.plays),0),MIN(stats.first_played),MAX(stats.last_played),NULL,NULL,a.album_type FROM profile_media_stats stats JOIN media_items m ON m.id=stats.media_id JOIN albums a ON a.id=m.album_id WHERE stats.profile_id=? AND a.name LIKE ? GROUP BY a.id,a.name ORDER BY {sort} LIMIT ? OFFSET ?"
+                "SELECT a.id,a.name,SUM(stats.plays),SUM(stats.listening_ms),NULL,NULL,SUM(stats.listening_ms)/NULLIF(SUM(stats.plays),0),SUM(stats.skipped)*100/NULLIF(SUM(stats.plays),0),MIN(stats.first_played),MAX(stats.last_played),NULL,NULL,a.album_type,a.image_path FROM profile_media_stats stats JOIN media_items m ON m.id=stats.media_id JOIN albums a ON a.id=m.album_id WHERE stats.profile_id=? AND a.name LIKE ? GROUP BY a.id,a.name ORDER BY {sort} LIMIT ? OFFSET ?"
             ),
         };
         sqlx::query_as::<
@@ -2090,6 +2092,7 @@ pub async fn catalog_page(
                 Option<String>,
                 Option<String>,
                 Option<i64>,
+                Option<String>,
                 Option<String>,
                 Option<String>,
             ),
@@ -2129,11 +2132,16 @@ pub async fn catalog_page(
             "NULL AS album,NULL AS artist,CAST(AVG(s.ms_played) AS INTEGER) AS average_ms,SUM(CASE WHEN s.skipped=1 THEN 1 ELSE 0 END)*100/NULLIF(COUNT(*),0) AS skip_rate_percent,MIN(s.ended_at) AS first_played,MAX(s.ended_at) AS last_played,COUNT(DISTINCT substr(s.ended_at,1,10)) AS listening_days,NULL AS spotify_uri"
         };
         let extra = format!(
-            "{extra},{} AS album_type",
+            "{extra},{} AS album_type,{} AS image_url",
             if kind == "albums" {
                 "MAX(al.album_type)"
             } else {
                 "NULL"
+            },
+            if kind == "artists" {
+                "NULL"
+            } else {
+                "MAX(al.image_path)"
             }
         );
         let sql = format!(
@@ -2153,6 +2161,7 @@ pub async fn catalog_page(
                 Option<String>,
                 Option<String>,
                 Option<i64>,
+                Option<String>,
                 Option<String>,
                 Option<String>,
             ),
@@ -2194,6 +2203,7 @@ pub async fn catalog_page(
                 listening_days,
                 spotify_uri,
                 album_type,
+                image_url,
             )| CatalogItem {
                 media_id,
                 title,
@@ -2208,6 +2218,7 @@ pub async fn catalog_page(
                 listening_days,
                 spotify_uri,
                 album_type,
+                image_url,
             },
         )
         .collect())
@@ -3378,7 +3389,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(index_count, 1);
-        assert_eq!(version, 10);
+        assert_eq!(version, 11);
     }
 
     #[tokio::test]
@@ -3511,6 +3522,7 @@ mod tests {
                 uri: "spotify:album:a".into(),
                 name: "Album".into(),
                 album_type: "single".into(),
+                image_url: Some("https://i.scdn.co/image/a".into()),
             }),
         };
         let plays = [
