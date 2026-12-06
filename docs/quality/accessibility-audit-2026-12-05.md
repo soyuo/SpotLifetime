@@ -37,7 +37,7 @@ The detailed analytics bars already expose labeled values as list items, and its
 
 ## Automated component checks — 2026-12-06
 
-The axe-core jsdom suite now checks the onboarding welcome and Settings surfaces, the Overview, all six Analytics views, the open global-search palette, and the open history-export, reconciliation-preview, and catalog-detail dialogs. The catalog dialog check runs in English and Korean while initial focus is active. Analytics is a named region, and its non-interactive daily calendar uses list/listitem semantics. CSS color contrast is excluded from axe in jsdom because it does not render styles; `pnpm test:accessibility-colors` separately checks the declared dark/light theme tokens. These checks do not replace a manual keyboard, screen-reader, zoom, or reflow assessment, and do not establish WCAG AA conformance.
+The axe-core jsdom suite now checks the onboarding welcome and Settings surfaces, the Overview, all six Analytics views, the open global-search palette, and the open history-export, reconciliation-preview, and catalog-detail dialogs. The catalog dialog check runs in English and Korean while initial focus is active. Analytics is a named region, and its non-interactive daily calendar uses list/listitem semantics. CSS color contrast is excluded from axe in jsdom because it does not render styles; `pnpm test:accessibility-colors` separately checks declared dark/light theme tokens and muted hero text (9.32:1 in dark mode; 6.70:1 in light mode). These checks do not replace a manual keyboard, screen-reader, zoom, or reflow assessment, and do not establish WCAG AA conformance.
 
 ### Narrow viewport check (2026-12-06)
 
