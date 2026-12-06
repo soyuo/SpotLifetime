@@ -251,7 +251,7 @@ async fn fetch_playback_response(
     Ok(Some(playback))
 }
 
-pub async fn current_playback(client_id: &str) -> Result<Option<CurrentPlayback>, String> {
+async fn valid_access_token(client_id: &str) -> Result<String, String> {
     let entry = keyring::Entry::new("SpotLifetime", "spotify-tokens").map_err(|e| e.to_string())?;
     let mut stored: StoredTokens =
         serde_json::from_str(&entry.get_password().map_err(|e| e.to_string())?)
@@ -288,9 +288,13 @@ pub async fn current_playback(client_id: &str) -> Result<Option<CurrentPlayback>
             .set_password(&serde_json::to_string(&stored).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?;
     }
+    Ok(stored.access_token)
+}
+
+pub async fn current_playback(client_id: &str) -> Result<Option<CurrentPlayback>, String> {
+    let access_token = valid_access_token(client_id).await?;
     let playback =
-        fetch_playback_response("https://api.spotify.com/v1/me/player", &stored.access_token)
-            .await?;
+        fetch_playback_response("https://api.spotify.com/v1/me/player", &access_token).await?;
     let Some(playback) = playback else {
         return Ok(None);
     };
@@ -318,6 +322,73 @@ pub async fn current_playback(client_id: &str) -> Result<Option<CurrentPlayback>
         uri: item.map(|item| item.uri),
         device_id,
     }))
+}
+
+#[derive(Deserialize, Debug)]
+struct RecentlyPlayedResponse {
+    items: Vec<RecentlyPlayedApiItem>,
+}
+
+#[derive(Deserialize, Debug)]
+struct RecentlyPlayedApiItem {
+    played_at: String,
+    track: PlaybackItem,
+}
+
+pub struct RecentPlay {
+    pub uri: String,
+    pub title: String,
+    pub played_at: String,
+}
+
+async fn fetch_recently_played(
+    endpoint: &str,
+    access_token: &str,
+) -> Result<Vec<RecentPlay>, String> {
+    let response = reqwest::Client::new()
+        .get(endpoint)
+        .bearer_auth(access_token)
+        .send()
+        .await
+        .map_err(|e| e.to_string())?;
+    if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        let retry_after = retry_after_seconds(
+            response
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|value| value.to_str().ok()),
+        );
+        return Err(format!(
+            "Spotify API rate limited; retry after {retry_after} seconds."
+        ));
+    }
+    if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+        return Err("Spotify authorization expired; reconnect your account.".into());
+    }
+    let body: RecentlyPlayedResponse = response
+        .error_for_status()
+        .map_err(|e| e.to_string())?
+        .json()
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(body
+        .items
+        .into_iter()
+        .map(|item| RecentPlay {
+            uri: item.track.uri,
+            title: item.track.name,
+            played_at: item.played_at,
+        })
+        .collect())
+}
+
+pub async fn recently_played(client_id: &str) -> Result<Vec<RecentPlay>, String> {
+    let access_token = valid_access_token(client_id).await?;
+    fetch_recently_played(
+        "https://api.spotify.com/v1/me/player/recently-played?limit=50",
+        &access_token,
+    )
+    .await
 }
 
 fn unix_now() -> u64 {
@@ -395,6 +466,20 @@ mod tests {
         assert_eq!(response.progress_ms, Some(12_000));
         assert_eq!(response.item.unwrap().uri, "spotify:track:one");
         assert_eq!(response.device.unwrap().id.as_deref(), Some("device-1"));
+    }
+
+    #[tokio::test]
+    async fn mocked_recently_played_api_returns_plays() {
+        let endpoint = mock_playback_server(
+            "200 OK",
+            "Content-Type: application/json\r\n",
+            r#"{"items":[{"played_at":"2026-12-06T10:00:00.000Z","track":{"name":"Track","artists":[{"name":"Artist"}],"uri":"spotify:track:one"}}]}"#,
+        )
+        .await;
+        let plays = fetch_recently_played(&endpoint, "token").await.unwrap();
+        assert_eq!(plays.len(), 1);
+        assert_eq!(plays[0].uri, "spotify:track:one");
+        assert_eq!(plays[0].played_at, "2026-12-06T10:00:00.000Z");
     }
 
     #[tokio::test]
