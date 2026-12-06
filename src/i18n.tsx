@@ -209,6 +209,7 @@ const korean: Record<string, string> = {
   "Spotify tracking paused": "Spotify 추적 일시 중지",
   "Local library": "로컬 라이브러리",
   "SYSTEM": "시스템",
+  "Search anything...": "무엇이든 검색...",
   "Stored on this device": "이 기기에 저장됨",
   "Offline": "오프라인",
   "Platform": "플랫폼",

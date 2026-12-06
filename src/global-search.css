@@ -1,7 +1,6 @@
-.global-search-trigger{width:36px;height:36px;display:inline-flex;align-items:center;justify-content:center;gap:6px;padding:0 8px;border:1px solid transparent;border-radius:8px;background:transparent;color:var(--app-muted);cursor:pointer}
+.global-search-trigger{width:300px;height:38px;display:inline-flex;align-items:center;gap:8px;padding:0 12px;border:0;border-radius:8px;background:var(--app-raised);color:var(--app-muted);font-size:13px;cursor:pointer}.global-search-trigger .nav-icon{width:16px;height:16px}.global-search-placeholder{flex:1;text-align:left}
 .global-search-trigger:hover,.global-search-trigger:focus-visible{background:var(--app-raised);color:var(--app-text)}
-.global-search-trigger>span{font-size:23px;line-height:1}
-.global-search-trigger kbd{display:none}
+.global-search-trigger kbd{padding:2px 6px;border-radius:4px;background:var(--app-border);color:var(--app-text);font:inherit;font-size:11px}
 .global-search-backdrop{position:fixed;inset:0;z-index:1000;display:flex;justify-content:center;align-items:flex-start;padding:clamp(48px,12vh,108px) 16px 24px;background:rgba(0,0,0,.58);backdrop-filter:blur(2px)}
 :root[data-theme="light"] .global-search-backdrop{background:rgba(32,38,44,.32)}
 .global-search-dialog{width:min(660px,100%);max-height:min(70vh,640px);display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--app-border);border-radius:12px;background:var(--app-surface);color:var(--app-text);box-shadow:0 24px 64px rgba(0,0,0,.48);outline:none}
