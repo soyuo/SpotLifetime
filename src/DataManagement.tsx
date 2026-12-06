@@ -67,7 +67,7 @@ export default function DataManagement({ profileId, onProfileChange, theme, appe
   async function saveAutomaticBackupSettings() {
     setBusy(true);
     try {
-      await invoke("configure_automatic_backups", { enabled: autoBackupEnabled, cadence: autoBackupCadence, directory: autoBackupDirectory });
+      await invoke("configure_automatic_backups", { enabled: autoBackupEnabled, cadence: autoBackupCadence, directory: autoBackupDirectory, profileId });
       await automaticBackup.refetch();
       setMessage(t("Automatic backup settings saved."));
     } catch (error) { setMessage(String(error)); }
@@ -158,7 +158,7 @@ export default function DataManagement({ profileId, onProfileChange, theme, appe
     if (!path) return;
     setBusy(true);
     try {
-      await invoke("create_local_backup", { path, jobId: crypto.randomUUID() });
+      await invoke("create_local_backup", { path, profileId, jobId: crypto.randomUUID() });
       setMessage("Local backup created with a consistent database snapshot and integrity manifest.");
     } catch (error) { setMessage(String(error)); }
     finally { setBusy(false); }
@@ -273,7 +273,7 @@ export default function DataManagement({ profileId, onProfileChange, theme, appe
       <fieldset className="dashboard-preferences"><legend>{t("Overview cards")}</legend>{dashboardCards.map(card => { const visible = appearanceOptions.dashboard.includes(card); const index = appearanceOptions.dashboard.indexOf(card); const label = t(({ activity: "Listening Activity", rankings: "Top Tracks, Artists and Albums", heatmap: "Activity Heatmap", highlights: "Listening Highlights", recent: "Recent History" } as Record<DashboardCard, string>)[card]); return <div className="desktop-setting-row" key={card}><label><input type="checkbox" checked={visible} aria-label={`${t("Show")} ${label}`} onChange={event => onAppearanceChange({ ...appearanceOptions, dashboard: event.target.checked ? [...appearanceOptions.dashboard, card] : appearanceOptions.dashboard.filter(item => item !== card) })} />{label}</label>{visible && <span><button type="button" aria-label={`${t("Move up")} ${label}`} disabled={index === 0} onClick={() => { const dashboard = [...appearanceOptions.dashboard]; [dashboard[index - 1], dashboard[index]] = [dashboard[index], dashboard[index - 1]]; onAppearanceChange({ ...appearanceOptions, dashboard }); }}>↑</button><button type="button" aria-label={`${t("Move down")} ${label}`} disabled={index === appearanceOptions.dashboard.length - 1} onClick={() => { const dashboard = [...appearanceOptions.dashboard]; [dashboard[index], dashboard[index + 1]] = [dashboard[index + 1], dashboard[index]]; onAppearanceChange({ ...appearanceOptions, dashboard }); }}>↓</button></span>}</div>; })}</fieldset>
       <button type="button" onClick={() => { onAppearanceChange(defaultAppearance); onThemeChange("dark"); }}>{t("Reset appearance")}</button>
     </div>
-    <UpdaterSettings />
+    <UpdaterSettings profileId={profileId} />
     <div className="management-card"><label className="desktop-setting-row"><span><strong>{t("Language")}</strong><small>{t("Choose the interface language.")}</small></span><select aria-label={t("Language")} value={language} onChange={event => { if (isAppLanguage(event.target.value)) changeLanguage(event.target.value); }}><option value="en">{t("English")}</option><option value="ko">{t("Korean")}</option></select></label></div>
     {isTauri() && <div className="management-card desktop-settings-card"><h2>{t("Desktop behavior")}</h2><p>{t("Keep the tracker available from the system tray while the main window is hidden.")}</p><label className="desktop-setting-row"><span><strong>{t("Launch on startup")}</strong><small>{t("Start SpotLifetime in the tray when you sign in to Windows.")}</small></span><input type="checkbox" aria-label="Launch on startup" checked={desktop.data?.launchOnStartup ?? false} disabled={desktop.isLoading} onChange={(event) => void toggleAutostart(event.target.checked)} /></label><label className="desktop-setting-row"><span><strong>{t("Minimize to tray on close")}</strong><small>Closing the window hides SpotLifetime. Use Quit SpotLifetime in the tray menu to exit.</small></span><input type="checkbox" aria-label="Minimize to tray on close" checked={desktop.data?.closeToTray ?? false} disabled={desktop.isLoading} onChange={(event) => void toggleCloseToTray(event.target.checked)} /></label><p className="desktop-shortcuts"><strong>Shortcuts:</strong> Ctrl+K search · Ctrl+O import · Ctrl+, settings · Ctrl+Q quit</p><p className="desktop-shortcuts">Window size and position are remembered automatically.</p></div>}
     {desktop.isError && <p role="alert" className="management-message">{String(desktop.error)} <button onClick={() => void desktop.refetch()}>Retry desktop settings</button></p>}
