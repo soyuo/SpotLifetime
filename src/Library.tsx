@@ -28,7 +28,7 @@ function endOfSelectedDayExclusive(date: string) {
   return exclusive.toISOString();
 }
 
-export default function Library({ openSettingsSignal = 0, theme, appearanceOptions, onAppearanceChange, onThemeChange }: { openSettingsSignal?: number; theme: AppearanceTheme; appearanceOptions: AppearancePreferences; onAppearanceChange: (options: AppearancePreferences) => void; onThemeChange: (theme: AppearanceTheme) => void }) {
+export default function Library({ trackerState = "DISABLED", nowPlaying = "", openSettingsSignal = 0, theme, appearanceOptions, onAppearanceChange, onThemeChange }: { openSettingsSignal?: number; theme: AppearanceTheme; appearanceOptions: AppearancePreferences; onAppearanceChange: (options: AppearancePreferences) => void; onThemeChange: (theme: AppearanceTheme) => void; trackerState?: string; nowPlaying?: string }) {
   const { t } = useI18n();
   const [kind, setKind] = useState<Kind>("overview");
   const [profileId, setProfileId] = useState(() => localStorage.getItem("active-profile-id") ?? "default");
@@ -116,7 +116,7 @@ export default function Library({ openSettingsSignal = 0, theme, appearanceOptio
       <button className={`nav-item ${kind === "settings" ? "active" : ""}`} onClick={() => { setSettingsSection(null); setKind("settings"); }}>{t("Settings")}</button>
       <div className="sidebar-foot">{t("Local library")}<br/><span>{t("Stored on this device")}</span></div>
     </aside>
-    <main className="library-main"><div className="shell-topbar"><span>{t("Library")} / {t(title)}</span><GlobalSearch profileId={profileId} onSelect={handleGlobalSearchSelection} /><NotificationCenter profileId={profileId} onNavigate={handleNotificationNavigation} /><span className="offline-pill"><i/> Offline</span></div>{isCatalog && <><div className="catalog-period-tools">
+    <main className="library-main"><div className="shell-topbar"><span>{t("Library")} / {t(title)}</span><GlobalSearch profileId={profileId} onSelect={handleGlobalSearchSelection} /><NotificationCenter profileId={profileId} onNavigate={handleNotificationNavigation} /><span className="offline-pill" role="status" title={nowPlaying}><i/> {trackerState === "PLAYING" || trackerState === "PAUSED" ? `${t(trackerState === "PLAYING" ? "Playing" : "Paused")}${nowPlaying ? `: ${nowPlaying}` : ""}` : trackerState === "DISABLED" ? t("Offline") : t(trackerState)}</span></div>{isCatalog && <><div className="catalog-period-tools">
       <label>{t("From")}<input type="date" value={start} onChange={event => { setStart(event.target.value); setPage(0); }} /></label>
       <label>{t("To")}<input type="date" value={end} onChange={event => { setEnd(event.target.value); setPage(0); }} /></label>
       </div>

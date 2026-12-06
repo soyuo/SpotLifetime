@@ -252,7 +252,7 @@ function App() {
 
   const trackerState = !trackingEnabled ? "DISABLED" : /rate limited/i.test(status) ? "RATE_LIMITED" : /reconnect|not connected/i.test(status) ? "DISCONNECTED" : /network|failed to fetch|timed out/i.test(status) ? "OFFLINE" : spotifyPlayback?.state ?? "IDLE";
 
-  if (showLibrary) return <LanguageContext.Provider value={languageContext}><Library openSettingsSignal={openSettingsSignal} theme={theme} appearanceOptions={appearanceOptions} onAppearanceChange={changeAppearanceOptions} onThemeChange={(next) => { setTheme(next); persistSetting("theme", next); }} /></LanguageContext.Provider>;
+  if (showLibrary) return <LanguageContext.Provider value={languageContext}><Library trackerState={trackerState} nowPlaying={spotifyPlayback ? [spotifyPlayback.title, spotifyPlayback.artist].filter(Boolean).join(" — ") : ""} openSettingsSignal={openSettingsSignal} theme={theme} appearanceOptions={appearanceOptions} onAppearanceChange={changeAppearanceOptions} onThemeChange={(next) => { setTheme(next); persistSetting("theme", next); }} /></LanguageContext.Provider>;
 
   return (
     <LanguageContext.Provider value={languageContext}>
