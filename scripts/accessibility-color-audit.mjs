@@ -3,8 +3,8 @@ import { readFile } from "node:fs/promises";
 
 const css = await readFile(new URL("../src/theme.css", import.meta.url), "utf8");
 const palettes = {
-  dark: { background: "#121212", surface: "#181818", text: "#fff", muted: "#a7a7a7", accents: ["#1ed760", "#3988ff", "#a879ff", "#ff9f43"], foreground: "#092410" },
-  light: { background: "#f5f6f7", surface: "#fff", text: "#191b1e", muted: "#555c64", accents: ["#007a33", "#0056b3", "#6f35b5", "#994d00"], foreground: "#fff" },
+  dark: { background: "#121212", surface: "#181818", text: "#fff", muted: "#a7a7a7", hero: "#14301f", heroMuted: "#b7d9c2", accents: ["#1ed760", "#3988ff", "#a879ff", "#ff9f43"], foreground: "#092410" },
+  light: { background: "#f5f6f7", surface: "#fff", text: "#191b1e", muted: "#555c64", hero: "#e4f4e9", heroMuted: "#385b45", accents: ["#007a33", "#0056b3", "#6f35b5", "#994d00"], foreground: "#fff" },
 };
 
 function luminance(hex) {
@@ -32,6 +32,8 @@ for (const [mode, selector] of [["dark", ":root"], ["light", ':root[data-theme="
   assertToken(selector, "--app-surface", palette.surface);
   assertToken(selector, "--app-text", palette.text);
   assertToken(selector, "--app-muted", palette.muted);
+  assertToken(selector, "--app-hero", palette.hero);
+  assertToken(selector, "--app-hero-muted", palette.heroMuted);
   assertToken(selector, "--app-accent", palette.accents[0]);
   if (mode === "dark") assertToken(selector, "--app-accent-foreground", palette.foreground);
   for (const [accent, color] of ["blue", "purple", "orange"].map((name, index) => [name, palette.accents[index + 1]])) {
@@ -44,6 +46,7 @@ for (const [mode, palette] of Object.entries(palettes)) {
     assert.ok(contrast(color, palette.background) >= 4.5, `${mode}: text token ${color} fails 4.5:1 on background`);
     assert.ok(contrast(color, palette.surface) >= 4.5, `${mode}: text token ${color} fails 4.5:1 on surface`);
   }
+  assert.ok(contrast(palette.heroMuted, palette.hero) >= 4.5, `${mode}: hero muted text fails 4.5:1 on hero surface`);
   for (const accent of palette.accents) {
     assert.ok(contrast(accent, palette.background) >= 3, `${mode}: accent ${accent} fails 3:1 focus contrast on background`);
     assert.ok(contrast(accent, palette.surface) >= 3, `${mode}: accent ${accent} fails 3:1 focus contrast on surface`);
