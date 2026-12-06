@@ -7,13 +7,35 @@
   border-top: 1px solid var(--app-border);
   display: flex;
   justify-content: space-between;
-  min-height: 68px;
-  padding: 10px 16px;
+  min-height: 56px;
+  padding: 10px 0;
 }
 
 .management-card .desktop-setting-row span {
   display: grid;
   gap: 5px;
+}
+
+.management-card .desktop-setting-row > label {
+  align-items: center;
+  display: flex;
+  flex-direction: row-reverse;
+  gap: 12px;
+  font-size: 14px;
+  font-weight: 600;
+  justify-content: space-between;
+  flex: 1;
+}
+
+.management-card .desktop-setting-row > span:has(button) {
+  display: flex;
+  gap: 6px;
+  margin-left: 16px;
+}
+
+.management-card .desktop-setting-row strong {
+  font-size: 14px;
+  font-weight: 600;
 }
 
 .management-card .desktop-setting-row small,
@@ -31,9 +53,11 @@
   flex: 0 0 auto;
   height: 24px;
   margin: 0;
+  min-height: 0;
+  padding: 0;
   position: relative;
   transition: background-color 120ms ease;
-  width: 42px;
+  width: 44px;
 }
 
 .management-card .desktop-setting-row input[type="checkbox"]::before {
@@ -53,7 +77,7 @@
 }
 
 .management-card .desktop-setting-row input[type="checkbox"]:checked::before {
-  transform: translateX(18px);
+  transform: translateX(20px);
 }
 
 .management-card .desktop-setting-row input[type="checkbox"]:focus-visible {
