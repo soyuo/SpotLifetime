@@ -119,7 +119,7 @@ export default function Library({ trackerState = "DISABLED", nowPlaying = "", op
       <button className={`nav-item ${kind === "settings" ? "active" : ""}`} onClick={() => { setSettingsSection(null); setKind("settings"); }}><NavIcon name="settings" />{t("Settings")}</button>
       <div className="sidebar-foot"><span className="profile-avatar"><NavIcon name="user" /></span><div><strong>{t("Local library")}</strong><span>{t("Stored on this device")}</span></div></div>
     </aside>
-    <main className="library-main"><div className="shell-topbar"><span>{t("Library")} / {t(title)}</span><GlobalSearch profileId={profileId} onSelect={handleGlobalSearchSelection} /><NotificationCenter profileId={profileId} onNavigate={handleNotificationNavigation} /><span className="offline-pill" role="status" title={nowPlaying}><i/> {trackerState === "PLAYING" || trackerState === "PAUSED" ? `${t(trackerState === "PLAYING" ? "Playing" : "Paused")}${nowPlaying ? `: ${nowPlaying}` : ""}` : trackerState === "DISABLED" ? t("Offline") : t(trackerState)}</span></div>{isCatalog && <><div className="catalog-period-tools">
+    <main className="library-main"><div className="shell-topbar"><span>{t("Library")} / {t(title)}</span><GlobalSearch profileId={profileId} onSelect={handleGlobalSearchSelection} /><NotificationCenter profileId={profileId} onNavigate={handleNotificationNavigation} /></div>{isCatalog && <><div className="catalog-period-tools">
       <label>{t("From")}<input type="date" value={start} onChange={event => { setStart(event.target.value); setPage(0); }} /></label>
       <label>{t("To")}<input type="date" value={end} onChange={event => { setEnd(event.target.value); setPage(0); }} /></label>
       </div>
@@ -133,6 +133,11 @@ export default function Library({ trackerState = "DISABLED", nowPlaying = "", op
       {kind === "analytics" && <Analytics profileId={profileId} />}
       {kind === "settings" && <DataManagement profileId={profileId} onProfileChange={(id) => { setProfileId(id); localStorage.setItem("active-profile-id", id); }} theme={theme} appearanceOptions={appearanceOptions} onAppearanceChange={onAppearanceChange} onThemeChange={onThemeChange} globalAction={globalAction} settingsSection={settingsSection} onGlobalActionHandled={() => setGlobalAction(null)} />}
       {kind === "replay" && <Replay profileId={profileId} />}
+      <div className="status-bar" role="status">
+        <div className="status-now"><span className="track-thumb"><NavIcon name="music" /></span><div><strong>{trackerState === "PLAYING" || trackerState === "PAUSED" ? nowPlaying : trackerState === "DISABLED" ? t("Spotify is not connected") : t(trackerState)}</strong><small>{trackerState === "PLAYING" ? t("Playing") : trackerState === "PAUSED" ? t("Paused") : t("Connect your account to see what is playing and track new listening.")}</small></div></div>
+        {trackerState === "DISABLED" && <button className="status-connect" onClick={() => setKind("settings")}>{t("Connect Spotify")}</button>}
+        <span className="offline-pill"><i className={trackerState === "DISABLED" ? "off" : ""}/>{trackerState === "DISABLED" ? t("Tracking off") : t("Tracking")}</span>
+      </div>
     </main>
   </div>;
 }

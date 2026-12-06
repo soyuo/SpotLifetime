@@ -35,10 +35,11 @@ describe("library workflows", () => {
   });
   afterEach(cleanup);
 
-  it("shows the current Spotify playback state in the top bar", () => {
+  it("shows the current Spotify playback state in the status bar", () => {
     invokeMock.mockResolvedValue([]);
     renderLibrary("en", { trackerState: "PLAYING", nowPlaying: "Song — Artist" });
-    expect(screen.getByText("Playing: Song — Artist")).toBeTruthy();
+    expect(screen.getByText("Song — Artist")).toBeTruthy();
+    expect(screen.getByText("Playing")).toBeTruthy();
   });
 
   it("has no automated axe violations on the Overview screen", async () => {
