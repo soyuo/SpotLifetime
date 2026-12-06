@@ -23,8 +23,8 @@ type AnalyticsData = { summary: Advanced; days: Daily[]; allDays: Daily[]; track
 type TimeScale = "Yearly" | "Monthly" | "Weekly" | "Daily";
 type Compared = Pick<Advanced, "totalMs" | "averageDailyMs">;
 
-const views = ["Listening Time", "Listening Patterns", "Listening Trends", "Playback Behavior", "Devices & Platforms", "Period Comparison"] as const;
-type View = (typeof views)[number];
+export const views = ["Listening Time", "Listening Patterns", "Listening Trends", "Playback Behavior", "Devices & Platforms", "Period Comparison"] as const;
+export type View = (typeof views)[number];
 
 function yearRange(year: number, currentYear: number) {
   const start = `${year}-01-01T00:00:00Z`;
@@ -151,12 +151,11 @@ function Heatmap({ rows, t }: { rows: Bucket[]; t: (key: string) => string }) {
     })}</div>)}</div>;
 }
 
-export default function Analytics({ profileId }: { profileId: string }) {
+export default function Analytics({ profileId, view, onViewChange: setView }: { profileId: string; view: View; onViewChange: (view: View) => void }) {
   const { t } = useI18n();
   const currentYear = new Date().getUTCFullYear();
   const [year, setYear] = useState(currentYear);
   const [scale, setScale] = useState<TimeScale>("Monthly");
-  const [view, setView] = useState<View>("Listening Time");
   const today = new Date().toISOString().slice(0, 10);
   const [rangeA, setRangeA] = useState({ start: `${currentYear - 1}-01-01`, end: `${currentYear - 1}-12-31` });
   const [rangeB, setRangeB] = useState({ start: `${currentYear}-01-01`, end: today });

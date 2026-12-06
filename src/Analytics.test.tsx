@@ -4,10 +4,16 @@ import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { LanguageContext } from "./i18n";
-import Analytics from "./Analytics";
+import { useState } from "react";
+import Analytics, { type View } from "./Analytics";
 
 const { invokeMock, isTauriMock } = vi.hoisted(() => ({ invokeMock: vi.fn(), isTauriMock: vi.fn(() => true) }));
 vi.mock("@tauri-apps/api/core", () => ({ invoke: invokeMock, isTauri: isTauriMock }));
+
+function AnalyticsHost({ profileId }: { profileId: string }) {
+  const [view, setView] = useState<View>("Listening Time");
+  return <Analytics profileId={profileId} view={view} onViewChange={setView} />;
+}
 
 afterEach(() => { cleanup(); vi.clearAllMocks(); });
 
@@ -23,7 +29,7 @@ describe("analytics accessibility", () => {
       throw new Error(`Unexpected command: ${command}`);
     });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(<QueryClientProvider client={client}><LanguageContext.Provider value={{ language: "en", changeLanguage: vi.fn() }}><Analytics profileId="profile-a" /></LanguageContext.Provider></QueryClientProvider>);
+    render(<QueryClientProvider client={client}><LanguageContext.Provider value={{ language: "en", changeLanguage: vi.fn() }}><AnalyticsHost profileId="profile-a" /></LanguageContext.Provider></QueryClientProvider>);
     await screen.findByText("Listening Analytics");
     await waitFor(() => expect(screen.queryByText("Loading analytics…")).toBeNull());
     const tabs = screen.getAllByRole("tab");
