@@ -10,6 +10,7 @@ pub struct AppSettings {
     pub spotify_client_id: String,
     pub spotify_live_tracking: bool,
     pub close_to_tray: bool,
+    pub onboarding_complete: bool,
     pub appearance_options: String,
 }
 
@@ -28,7 +29,7 @@ pub struct Notification {
 
 pub async fn read_app_settings(pool: &SqlitePool) -> Result<AppSettings, String> {
     let settings = sqlx::query_as::<_, (String, String)>(
-        "SELECT key, value FROM app_settings WHERE key IN ('theme','time-format','listening-unit','language','spotify-client-id','spotify-live-tracking','close-to-tray','appearance-options')",
+        "SELECT key, value FROM app_settings WHERE key IN ('theme','time-format','listening-unit','language','spotify-client-id','spotify-live-tracking','close-to-tray','onboarding-complete','appearance-options')",
     )
     .fetch_all(pool)
     .await
@@ -62,6 +63,9 @@ pub async fn read_app_settings(pool: &SqlitePool) -> Result<AppSettings, String>
         close_to_tray: settings
             .get("close-to-tray")
             .is_some_and(|value| value == "true"),
+        onboarding_complete: settings
+            .get("onboarding-complete")
+            .is_some_and(|value| value == "true"),
         appearance_options: settings.get("appearance-options").cloned().unwrap_or_else(|| r#"{"accent":"green","scale":100,"reducedMotion":false,"density":"comfortable","albumCovers":true,"dashboard":["activity","rankings","heatmap","highlights","recent"]}"#.into()),
     })
 }
@@ -76,6 +80,7 @@ pub async fn write_app_setting(pool: &SqlitePool, key: &str, value: &str) -> Res
             | "spotify-client-id"
             | "spotify-live-tracking"
             | "close-to-tray"
+            | "onboarding-complete"
             | "appearance-options"
             | "last-integrity-check"
     ) {
@@ -2945,6 +2950,11 @@ mod tests {
         assert_eq!(settings.theme, "light");
         assert_eq!(settings.language, "ko");
         assert!(settings.close_to_tray);
+        assert!(!settings.onboarding_complete);
+        write_app_setting(&pool, "onboarding-complete", "true")
+            .await
+            .unwrap();
+        assert!(read_app_settings(&pool).await.unwrap().onboarding_complete);
         assert_eq!(settings.appearance_options, appearance);
         assert!(
             write_app_setting(&pool, "spotify-token", "secret")

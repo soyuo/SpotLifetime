@@ -76,7 +76,8 @@ function App() {
   }, [theme]);
   useEffect(() => {
     if (!isTauri()) return;
-    void invoke<{ theme: string; timeFormat: string; listeningUnit: string; language: string; spotifyClientId: string; spotifyLiveTracking: boolean; appearanceOptions: string }>("get_app_settings").then(settings => {
+    void invoke<{ theme: string; timeFormat: string; listeningUnit: string; language: string; spotifyClientId: string; spotifyLiveTracking: boolean; onboardingComplete: boolean; appearanceOptions: string }>("get_app_settings").then(settings => {
+      setShowLibrary(settings.onboardingComplete);
       if (isAppearanceTheme(settings.theme)) setTheme(settings.theme);
       setTimeFormat(settings.timeFormat);
       setTimeUnit(settings.listeningUnit);
@@ -131,6 +132,7 @@ function App() {
     window.addEventListener("keydown", onShortcut);
     return () => window.removeEventListener("keydown", onShortcut);
   }, []);
+  const finishOnboarding = () => { persistSetting("onboarding-complete", "true"); setShowLibrary(true); };
   const persistSetting = (key: string, value: string) => {
     localStorage.setItem(key === "theme" ? "appearance" : key, value);
     if (isTauri()) void invoke("set_app_setting", { key, value }).catch(error => setStatus(String(error)));
@@ -273,7 +275,7 @@ function App() {
         {step === 4 && <div className="import-box"><strong>{t("Import summary")}</strong><p>{importResult ? `${importResult.inserted} records saved · ${importResult.errors} invalid rows skipped` : status || "No history file imported yet."}</p></div>}
         {step === 5 && <div className="import-box spotify-connect"><p>{t("Live tracking is optional. Your local library works without connecting an account.")}</p><p>{t("Create a Spotify Developer app and register a 127.0.0.1 loopback redirect to use this feature.")}<a href="https://developer.spotify.com/dashboard" target="_blank" rel="noreferrer">{t("Open Spotify Developer Dashboard")}</a></p><label>{t("Spotify app client ID")}<input value={spotifyClientId} onChange={(event) => { setSpotifyClientId(event.target.value); persistSetting("spotify-client-id", event.target.value); }} autoComplete="off" /></label><div className="spotify-actions"><button type="button" onClick={connectSpotify} disabled={spotifyBusy}>{spotifyBusy ? "Waiting for authorization…" : "Connect Spotify"}</button><button type="button" onClick={checkSpotifyPlayback}>{t("Check current playback")}</button><button type="button" onClick={disconnectSpotify}>{t("Disconnect")}</button></div><label><input type="checkbox" checked={trackingEnabled} onChange={(event) => { setTrackingEnabled(event.target.checked); persistSetting("spotify-live-tracking", String(event.target.checked)); }} />{t("Enable optional 30-second playback tracking")}</label><p>Tracker state: {trackerState}</p><p>{t("Captured intervals are marked estimated and are excluded from confirmed listening totals.")}</p>{spotifyPlayback && <p>Now playing: {spotifyPlayback.title ?? "Unknown track"} — {spotifyPlayback.artist ?? "Unknown artist"}</p>}{status && <p role="status">{status}</p>}</div>}
         <div className="welcome-copy"><h1>{current.title.map((line, index) => <span key={line}>{index > 0 && <br />}{t(line)}</span>)}</h1><p>{t(current.description)}</p></div>
-        {step !== 2 && step !== 3 && <PrimaryButton onClick={() => step < steps.length - 1 ? setStep(step + 1) : setShowLibrary(true)}>{t(current.action)}</PrimaryButton>}
+        {step !== 2 && step !== 3 && <PrimaryButton onClick={() => step < steps.length - 1 ? setStep(step + 1) : finishOnboarding()}>{t(current.action)}</PrimaryButton>}
       </section>
       <footer>{t("Your listening history stays on your device. No account required.")}</footer>
     </main>
