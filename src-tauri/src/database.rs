@@ -575,9 +575,14 @@ pub async fn record_live_estimate(
         .fetch_one(&mut *tx)
         .await
         .map_err(|e| e.to_string())?;
-    sqlx::query("INSERT INTO streams(profile_id,media_id,ended_at,started_at,ms_played,platform,source,status,fingerprint) VALUES(?,?,?,?,?,'SPOTIFY_API','LIVE_TRACKER','ESTIMATED',?)")
-        .bind(profile_id).bind(media_id).bind(ended_at).bind(started_at).bind(ms_played as i64).bind(fingerprint)
+    let extended = sqlx::query("UPDATE streams SET ended_at=?1,ms_played=ms_played+?2,fingerprint=?3 WHERE id=(SELECT id FROM streams WHERE profile_id=?4 AND media_id=?5 AND source='LIVE_TRACKER' AND status='ESTIMATED' AND ABS(julianday(?6)-julianday(ended_at))<=5.0/86400 ORDER BY ended_at DESC LIMIT 1)")
+        .bind(ended_at).bind(ms_played as i64).bind(&fingerprint).bind(profile_id).bind(media_id).bind(started_at)
         .execute(&mut *tx).await.map_err(|e| e.to_string())?;
+    if extended.rows_affected() == 0 {
+        sqlx::query("INSERT INTO streams(profile_id,media_id,ended_at,started_at,ms_played,platform,source,status,fingerprint) VALUES(?,?,?,?,?,'SPOTIFY_API','LIVE_TRACKER','ESTIMATED',?)")
+            .bind(profile_id).bind(media_id).bind(ended_at).bind(started_at).bind(ms_played as i64).bind(fingerprint)
+            .execute(&mut *tx).await.map_err(|e| e.to_string())?;
+    }
     tx.commit().await.map_err(|e| e.to_string())
 }
 
@@ -3321,6 +3326,46 @@ mod tests {
         delete_profile(&pool, "p2").await.unwrap();
         assert_eq!(list_profiles(&pool).await.unwrap().len(), 1);
         assert!(delete_profile(&pool, "p1").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn contiguous_live_samples_extend_one_play() {
+        let pool = memory_db().await;
+        migrate(&pool).await.unwrap();
+        sqlx::query("INSERT INTO profiles(id,name) VALUES ('default','Local')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        for (ended, started) in [
+            ("2025-01-01T00:00:30Z", "2025-01-01T00:00:00Z"),
+            ("2025-01-01T00:01:00Z", "2025-01-01T00:00:30Z"),
+            ("2025-01-01T00:01:30Z", "2025-01-01T00:01:00Z"),
+            ("2025-01-01T00:10:30Z", "2025-01-01T00:10:00Z"),
+        ] {
+            record_live_estimate(
+                &pool,
+                "default",
+                "spotify:track:abc",
+                "T",
+                ended,
+                started,
+                30_000,
+            )
+            .await
+            .unwrap();
+        }
+        let rows: Vec<(i64, String)> =
+            sqlx::query_as("SELECT ms_played,ended_at FROM streams ORDER BY ended_at")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                (90_000, "2025-01-01T00:01:30Z".to_owned()),
+                (30_000, "2025-01-01T00:10:30Z".to_owned())
+            ]
+        );
     }
 
     #[tokio::test]
