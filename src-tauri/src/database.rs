@@ -610,6 +610,17 @@ pub async fn save_album_metadata(
     Ok(())
 }
 
+pub async fn tracks_without_album_images(
+    pool: &SqlitePool,
+    limit: i64,
+) -> Result<Vec<String>, String> {
+    sqlx::query_scalar("SELECT m.spotify_uri FROM media_items m LEFT JOIN albums a ON a.id=m.album_id WHERE m.spotify_uri LIKE 'spotify:track:%' AND (a.id IS NULL OR a.image_path IS NULL) GROUP BY COALESCE(m.album_id,-m.id) ORDER BY MIN(m.id) LIMIT ?")
+        .bind(limit)
+        .fetch_all(pool)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 pub async fn artists_without_images(
     pool: &SqlitePool,
     limit: i64,
@@ -3326,6 +3337,24 @@ mod tests {
         delete_profile(&pool, "p2").await.unwrap();
         assert_eq!(list_profiles(&pool).await.unwrap().len(), 1);
         assert!(delete_profile(&pool, "p1").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn tracks_with_albums_missing_images_are_listed_once_per_album() {
+        let pool = memory_db().await;
+        migrate(&pool).await.unwrap();
+        sqlx::query("INSERT INTO albums(id,name,image_path) VALUES(1,'No image',NULL),(2,'Has image','https://i.scdn.co/a'),(3,'Skipped','')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO media_items(spotify_uri,identity_key,album_id,media_type,title) VALUES('spotify:track:a','a',1,'MUSIC','A'),('spotify:track:b','b',1,'MUSIC','B'),('spotify:track:c','c',2,'MUSIC','C'),('spotify:track:d','d',NULL,'MUSIC','D'),('spotify:track:e','e',3,'MUSIC','E')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            tracks_without_album_images(&pool, 10).await.unwrap(),
+            ["spotify:track:a", "spotify:track:d"]
+        );
     }
 
     #[tokio::test]
