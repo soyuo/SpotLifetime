@@ -488,11 +488,6 @@ pub async fn artist_images(
 }
 
 #[derive(Deserialize)]
-struct TracksResponse {
-    tracks: Vec<Option<TrackAlbum>>,
-}
-
-#[derive(Deserialize)]
 struct TrackAlbum {
     uri: String,
     album: PlaybackAlbum,
@@ -507,26 +502,23 @@ pub async fn track_albums(
         .iter()
         .filter_map(|uri| uri.strip_prefix("spotify:track:"))
         .collect();
-    let body: TracksResponse = reqwest::Client::new()
-        .get(format!(
-            "https://api.spotify.com/v1/tracks?ids={}",
-            ids.join(",")
-        ))
-        .bearer_auth(access_token)
-        .send()
-        .await
-        .map_err(|e| e.to_string())?
-        .error_for_status()
-        .map_err(|e| e.to_string())?
-        .json()
-        .await
-        .map_err(|e| e.to_string())?;
-    Ok(body
-        .tracks
-        .into_iter()
-        .flatten()
-        .map(|track| (track.uri, track.album))
-        .collect())
+    let client = reqwest::Client::new();
+    let mut albums = Vec::with_capacity(ids.len());
+    for id in ids {
+        let track: TrackAlbum = client
+            .get(format!("https://api.spotify.com/v1/tracks/{id}"))
+            .bearer_auth(&access_token)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .error_for_status()
+            .map_err(|e| e.to_string())?
+            .json()
+            .await
+            .map_err(|e| e.to_string())?;
+        albums.push((track.uri, track.album));
+    }
+    Ok(albums)
 }
 
 pub async fn recently_played(client_id: &str) -> Result<Vec<RecentPlay>, String> {
