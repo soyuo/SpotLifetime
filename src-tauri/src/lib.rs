@@ -38,6 +38,7 @@ struct PlaybackSample {
     uri: String,
     device_id: String,
     progress_ms: u64,
+    duration_ms: Option<u64>,
     sampled_at: std::time::Instant,
 }
 static LAST_SPOTIFY_SAMPLE: OnceLock<Mutex<Option<PlaybackSample>>> = OnceLock::new();
@@ -949,6 +950,7 @@ async fn get_spotify_playback(
                 uri: uri.clone(),
                 device_id: device_id.clone(),
                 progress_ms: *progress_ms,
+                duration_ms: playback.as_ref().and_then(|p| p.duration_ms),
                 sampled_at: std::time::Instant::now(),
             });
         }
@@ -978,6 +980,7 @@ async fn get_spotify_playback(
                     uri: sample.spotify_uri,
                     device_id: sample.device_id,
                     progress_ms: sample.progress_ms.max(0) as u64,
+                    duration_ms: None,
                     sampled_at: std::time::Instant::now()
                         .checked_sub(std::time::Duration::from_millis(elapsed as u64))?,
                 })
@@ -985,6 +988,22 @@ async fn get_spotify_playback(
         }
     };
     if let (Some(previous), Some(now)) = (previous, current.as_ref()) {
+        if playback.as_ref().is_some_and(|p| p.is_playing)
+            && previous.device_id == now.2
+            && (previous.uri != now.0 || now.1 < previous.progress_ms)
+        {
+            if let Some(duration) = previous.duration_ms {
+                if finished_naturally(
+                    previous.progress_ms,
+                    duration,
+                    previous.sampled_at.elapsed().as_millis() as u64,
+                    now.1,
+                ) {
+                    database::complete_live_play(&database, "default", &previous.uri, duration)
+                        .await?;
+                }
+            }
+        }
         if playback.as_ref().is_some_and(|p| p.is_playing)
             && previous.uri == now.0
             && previous.device_id == now.2
@@ -1568,6 +1587,16 @@ mod csv_tests {
     }
 }
 
+fn finished_naturally(
+    previous_progress: u64,
+    duration: u64,
+    elapsed_ms: u64,
+    current_progress: u64,
+) -> bool {
+    let remaining = duration.saturating_sub(previous_progress);
+    elapsed_ms >= remaining && current_progress.abs_diff(elapsed_ms - remaining) <= 5_000
+}
+
 fn estimated_interval_ms(
     previous_uri: &str,
     previous_progress: u64,
@@ -1585,7 +1614,14 @@ fn estimated_interval_ms(
 
 #[cfg(test)]
 mod live_tracking_tests {
-    use super::estimated_interval_ms;
+    use super::{estimated_interval_ms, finished_naturally};
+
+    #[test]
+    fn a_track_that_runs_out_is_finished_but_a_skip_is_not() {
+        assert!(finished_naturally(200_000, 210_000, 30_000, 20_000));
+        assert!(!finished_naturally(100_000, 210_000, 30_000, 2_000));
+        assert!(!finished_naturally(200_000, 210_000, 5_000, 0));
+    }
 
     #[test]
     fn estimates_only_same_track_progress_and_caps_long_poll_gaps() {
