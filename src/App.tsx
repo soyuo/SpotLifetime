@@ -28,7 +28,7 @@ function App() {
   const [spotifyClientId, setSpotifyClientId] = useState(() => localStorage.getItem("spotify-client-id") ?? "");
   const [spotifyBusy, setSpotifyBusy] = useState(false);
   const [trackingEnabled, setTrackingEnabled] = useState(() => localStorage.getItem("spotify-live-tracking") === "true");
-  const [spotifyPlayback, setSpotifyPlayback] = useState<{ state: string; isPlaying: boolean; title: string | null; artist: string | null } | null>(null);
+  const [spotifyPlayback, setSpotifyPlayback] = useState<{ state: string; isPlaying: boolean; title: string | null; artist: string | null; imageUrl: string | null } | null>(null);
   const [taskId, setTaskId] = useState<string | null>(null);
   const [progress, setProgress] = useState(0);
   const [theme, setTheme] = useState<AppearanceTheme>(() => {
@@ -188,7 +188,7 @@ function App() {
 
   async function checkSpotifyPlayback() {
     try {
-      const playback = await invoke<{ state: string; isPlaying: boolean; title: string | null; artist: string | null } | null>("get_spotify_playback", { clientId: spotifyClientId.trim(), profileId: localStorage.getItem("active-profile-id") ?? "default" });
+      const playback = await invoke<{ state: string; isPlaying: boolean; title: string | null; artist: string | null; imageUrl: string | null } | null>("get_spotify_playback", { clientId: spotifyClientId.trim(), profileId: localStorage.getItem("active-profile-id") ?? "default" });
       setSpotifyPlayback(playback);
       setStatus(playback ? (playback.isPlaying ? "Spotify is playing." : "Spotify is paused.") : "No active Spotify playback.");
     } catch (error) {
@@ -203,7 +203,7 @@ function App() {
     const poll = async () => {
       let delay = 120_000;
       try {
-        const playback = await invoke<{ state: string; isPlaying: boolean; title: string | null; artist: string | null } | null>("get_spotify_playback", { clientId: spotifyClientId.trim(), profileId: localStorage.getItem("active-profile-id") ?? "default" });
+        const playback = await invoke<{ state: string; isPlaying: boolean; title: string | null; artist: string | null; imageUrl: string | null } | null>("get_spotify_playback", { clientId: spotifyClientId.trim(), profileId: localStorage.getItem("active-profile-id") ?? "default" });
         setSpotifyPlayback(playback);
         delay = playback?.isPlaying ? 30_000 : 120_000;
       } catch (error) {
@@ -260,7 +260,7 @@ function App() {
 
   const trackerState = !trackingEnabled ? "DISABLED" : /rate limited/i.test(status) ? "RATE_LIMITED" : /reconnect|not connected/i.test(status) ? "DISCONNECTED" : /network|failed to fetch|timed out/i.test(status) ? "OFFLINE" : spotifyPlayback?.state ?? "IDLE";
 
-  if (showLibrary) return <LanguageContext.Provider value={languageContext}><SpotifyContext.Provider value={{ clientId: spotifyClientId, setClientId: (value) => { setSpotifyClientId(value); persistSetting("spotify-client-id", value); }, trackingEnabled, setTrackingEnabled: (value) => { setTrackingEnabled(value); persistSetting("spotify-live-tracking", String(value)); }, busy: spotifyBusy, message: status, connect: connectSpotify, disconnect: disconnectSpotify }}><PreferencesContext.Provider value={{ timeFormat: timeFormat === "12h" ? "12h" : "24h", listeningUnit: timeUnit === "hours" || timeUnit === "days" ? timeUnit : "minutes", setPreference: (key, value) => { if (key === "time-format") setTimeFormat(value); else setTimeUnit(value); persistSetting(key, value); } }}><Library trackerState={trackerState} nowPlaying={spotifyPlayback ? [spotifyPlayback.title, spotifyPlayback.artist].filter(Boolean).join(" — ") : ""} openSettingsSignal={openSettingsSignal} theme={theme} appearanceOptions={appearanceOptions} onAppearanceChange={changeAppearanceOptions} onThemeChange={(next) => { setTheme(next); persistSetting("theme", next); }} /></PreferencesContext.Provider></SpotifyContext.Provider></LanguageContext.Provider>;
+  if (showLibrary) return <LanguageContext.Provider value={languageContext}><SpotifyContext.Provider value={{ clientId: spotifyClientId, setClientId: (value) => { setSpotifyClientId(value); persistSetting("spotify-client-id", value); }, trackingEnabled, setTrackingEnabled: (value) => { setTrackingEnabled(value); persistSetting("spotify-live-tracking", String(value)); }, busy: spotifyBusy, message: status, connect: connectSpotify, disconnect: disconnectSpotify }}><PreferencesContext.Provider value={{ timeFormat: timeFormat === "12h" ? "12h" : "24h", listeningUnit: timeUnit === "hours" || timeUnit === "days" ? timeUnit : "minutes", setPreference: (key, value) => { if (key === "time-format") setTimeFormat(value); else setTimeUnit(value); persistSetting(key, value); } }}><Library trackerState={trackerState} nowPlayingImage={spotifyPlayback?.imageUrl} nowPlaying={spotifyPlayback ? [spotifyPlayback.title, spotifyPlayback.artist].filter(Boolean).join(" — ") : ""} openSettingsSignal={openSettingsSignal} theme={theme} appearanceOptions={appearanceOptions} onAppearanceChange={changeAppearanceOptions} onThemeChange={(next) => { setTheme(next); persistSetting("theme", next); }} /></PreferencesContext.Provider></SpotifyContext.Provider></LanguageContext.Provider>;
 
   return (
     <LanguageContext.Provider value={languageContext}>

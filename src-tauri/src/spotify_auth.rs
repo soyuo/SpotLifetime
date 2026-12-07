@@ -181,6 +181,7 @@ pub struct CurrentPlayback {
     pub artist: Option<String>,
     pub uri: Option<String>,
     pub device_id: Option<String>,
+    pub image_url: Option<String>,
     #[serde(skip)]
     pub album: Option<PlaybackAlbum>,
     #[serde(skip)]
@@ -348,6 +349,7 @@ pub async fn current_playback(client_id: &str) -> Result<Option<CurrentPlayback>
                 .collect::<Vec<_>>()
                 .join(", ")
         }),
+        image_url: item.as_ref().and_then(|item| item.album.as_ref()?.image_url.clone()),
         album: item.as_ref().and_then(|item| item.album.clone()),
         duration_ms: item.as_ref().and_then(|item| item.duration_ms),
         uri: item.map(|item| item.uri),
