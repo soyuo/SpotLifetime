@@ -646,7 +646,7 @@ pub async fn artists_without_images(
     pool: &SqlitePool,
     limit: i64,
 ) -> Result<Vec<(i64, String)>, String> {
-    sqlx::query_as("SELECT id,name FROM artists WHERE image_path IS NULL ORDER BY id LIMIT ?")
+    sqlx::query_as("SELECT a.id,a.name FROM artists a LEFT JOIN (SELECT ma.artist_id,SUM(s.ms_played) AS total FROM media_artists ma JOIN streams s ON s.media_id=ma.media_id GROUP BY ma.artist_id) t ON t.artist_id=a.id WHERE a.image_path IS NULL ORDER BY t.total DESC,a.id LIMIT ?")
         .bind(limit)
         .fetch_all(pool)
         .await
@@ -3652,6 +3652,38 @@ mod tests {
             .await
             .unwrap();
         assert_eq!((imports, files, streams), (0, 0, 0));
+    }
+
+    #[tokio::test]
+    async fn artists_without_images_start_with_the_most_listened() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        migrate(&pool).await.unwrap();
+        sqlx::query("INSERT INTO artists(name,normalized_name) VALUES('Quiet','quiet'),('Loud','loud')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO profiles(id,name) VALUES('p','P') ON CONFLICT DO NOTHING")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO media_items(id,identity_key,media_type,title) VALUES(1,'q','MUSIC','Q'),(2,'l','MUSIC','L')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO media_artists(media_id,artist_id) SELECT 1,id FROM artists WHERE name='Quiet' UNION ALL SELECT 2,id FROM artists WHERE name='Loud'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO streams(profile_id,media_id,ended_at,ms_played,source,status,fingerprint) VALUES('p',1,'2026-01-01T00:00:00Z',1000,'SPOTIFY_EXTENDED_EXPORT','CONFIRMED','a'),('p',2,'2026-01-01T00:00:00Z',9000,'SPOTIFY_EXTENDED_EXPORT','CONFIRMED','b')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let missing = artists_without_images(&pool, 10).await.unwrap();
+        assert_eq!(missing[0].1, "Loud");
     }
 
     #[tokio::test]
