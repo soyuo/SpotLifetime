@@ -90,6 +90,7 @@ const korean: Record<string, string> = {
   "Tracking off": "추적 꺼짐",
   "Check current playback": "현재 재생 확인",
   "Disconnect": "연결 해제",
+  "Request": "지금 확인",
   "Enable optional 30-second playback tracking": "선택 사항: 30초 간격 재생 추적 사용",
   "Captured intervals are marked estimated and are excluded from confirmed listening totals.": "수집된 구간은 추정 기록으로 표시되며 확정 청취 시간 합계에서 제외됩니다.",
   "Now playing:": "현재 재생 중:",

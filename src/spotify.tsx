@@ -9,9 +9,10 @@ export type SpotifyConnection = {
   message: string;
   connect: () => void;
   disconnect: () => void;
+  request: () => void;
 };
 
-export const SpotifyContext = createContext<SpotifyConnection>({ clientId: "", setClientId: () => {}, trackingEnabled: false, setTrackingEnabled: () => {}, busy: false, message: "", connect: () => {}, disconnect: () => {} });
+export const SpotifyContext = createContext<SpotifyConnection>({ clientId: "", setClientId: () => {}, trackingEnabled: false, setTrackingEnabled: () => {}, busy: false, message: "", connect: () => {}, disconnect: () => {}, request: () => {} });
 
 export function useSpotify() {
   return useContext(SpotifyContext);

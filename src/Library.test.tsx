@@ -210,7 +210,7 @@ describe("library workflows", () => {
     const user = userEvent.setup();
     isTauriMock.mockReturnValue(true);
     invokeMock.mockImplementation((command: string) => Promise.resolve(command === "get_desktop_settings" ? { closeToTray: false, launchOnStartup: false } : []));
-    const spotify = { clientId: "abc", setClientId: vi.fn(), trackingEnabled: false, setTrackingEnabled: vi.fn(), busy: false, message: "", connect: vi.fn(), disconnect: vi.fn() };
+    const spotify = { clientId: "abc", setClientId: vi.fn(), trackingEnabled: false, setTrackingEnabled: vi.fn(), busy: false, message: "", connect: vi.fn(), disconnect: vi.fn(), request: vi.fn() };
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={client}><LanguageContext.Provider value={{ language: "en", changeLanguage: vi.fn() }}><SpotifyContext.Provider value={spotify}><Library theme="dark" appearanceOptions={defaultAppearance} onAppearanceChange={vi.fn()} onThemeChange={vi.fn()} /></SpotifyContext.Provider></LanguageContext.Provider></QueryClientProvider>);
     fireEvent.keyDown(window, { key: "k", ctrlKey: true });
@@ -222,6 +222,8 @@ describe("library workflows", () => {
     await user.click(within(document.querySelector('[data-settings-section="spotify"]') as HTMLElement).getByRole("button", { name: "Connect Spotify" }));
     expect(spotify.setTrackingEnabled).toHaveBeenCalledWith(true);
     expect(spotify.connect).toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: "Request" }));
+    expect(spotify.request).toHaveBeenCalled();
   });
 
   it("shows the database location and app version in Settings", async () => {
