@@ -68,3 +68,7 @@ axe-core color-contrast was run in headless Edge for all four accents (green, bl
 ### Korean contrast run (2026-12-07)
 
 axe-core color-contrast was run in headless Edge with the Korean language on the nine Library routes plus Settings, in dark and light themes with the default accent, using mocked rows at 1440x900. No color-contrast violations were reported. This does not cover dialogs, hover and focus states, Korean screen-reader output or conformance beyond the tested scope.
+
+### Search input focus indicator (2026-12-07)
+
+A CSS review found that the top-bar search field and the Global Search dialog input remove the native input outline without a replacement, so keyboard focus was not visible there. Both containers now show a 2px accent outline on `:focus-within`. This was a stylesheet review plus the existing axe runs; real keyboard focus order and visibility across the rest of the app were not re-measured.

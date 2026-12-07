@@ -52,3 +52,5 @@
 html, body, #root { min-height: 100%; background: var(--app-bg); color: var(--app-text); }
 :root[data-theme="light"] .onboarding { background: var(--app-bg); color: var(--app-text); }
 :root[data-theme="light"] .theme-light { background: var(--app-bg); color: var(--app-text); }
+
+.search-field:focus-within{outline:2px solid var(--app-accent);outline-offset:2px}
