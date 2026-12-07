@@ -206,7 +206,7 @@ function App() {
         const playback = await invoke<{ state: string; isPlaying: boolean; title: string | null; artist: string | null; imageUrl: string | null; progressMs: number | null; durationMs: number | null } | null>("get_spotify_playback", { clientId: spotifyClientId.trim(), profileId: localStorage.getItem("active-profile-id") ?? "default" });
         setSpotifyPlayback(playback);
         const remaining = (playback?.durationMs ?? 0) - (playback?.progressMs ?? 0);
-        delay = playback?.isPlaying ? Math.min(10_000, Math.max(1_500, remaining + 500)) : 120_000;
+        delay = playback?.isPlaying ? Math.min(2_000, Math.max(1_500, remaining + 500)) : 120_000;
       } catch (error) {
         const message = String(error);
         setStatus(message);
