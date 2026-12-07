@@ -427,6 +427,7 @@ struct ArtistSearchPage {
 
 #[derive(Deserialize)]
 struct ArtistSearchItem {
+    uri: String,
     name: String,
     #[serde(default)]
     images: Vec<PlaybackImage>,
@@ -436,7 +437,7 @@ async fn fetch_artist_image(
     endpoint: &str,
     access_token: &str,
     name: &str,
-) -> Result<Option<String>, String> {
+) -> Result<Option<(String, Option<String>)>, String> {
     let response = reqwest::Client::new()
         .get(endpoint)
         .bearer_auth(access_token)
@@ -464,14 +465,26 @@ async fn fetch_artist_image(
         .artists
         .items
         .into_iter()
-        .find(|item| item.name.eq_ignore_ascii_case(name))
-        .and_then(|item| item.images.into_iter().next().map(|image| image.url)))
+        .find(|item| compact_name(&item.name) == compact_name(name))
+        .map(|item| {
+            (
+                item.uri,
+                item.images.into_iter().next().map(|image| image.url),
+            )
+        }))
+}
+
+fn compact_name(name: &str) -> String {
+    name.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
 }
 
 pub async fn artist_images(
     client_id: &str,
     names: &[(i64, String)],
-) -> Result<Vec<(i64, Option<String>)>, String> {
+) -> Result<Vec<(i64, Option<(String, Option<String>)>)>, String> {
     let access_token = valid_access_token(client_id).await?;
     let mut images = Vec::with_capacity(names.len());
     for (id, name) in names {
@@ -613,13 +626,27 @@ mod tests {
             "200 OK",
             "Content-Type: application/json
 ",
-            r#"{"artists":{"items":[{"name":"Other","images":[{"url":"https://i.scdn.co/image/x"}]},{"name":"artist","images":[{"url":"https://i.scdn.co/image/a"},{"url":"https://i.scdn.co/image/b"}]}]}}"#,
+            r#"{"artists":{"items":[{"uri":"spotify:artist:x","name":"Other","images":[{"url":"https://i.scdn.co/image/x"}]},{"uri":"spotify:artist:a","name":"artist","images":[{"url":"https://i.scdn.co/image/a"},{"url":"https://i.scdn.co/image/b"}]}]}}"#,
         )
         .await;
-        let image = fetch_artist_image(&endpoint, "token", "Artist")
+        let (uri, image) = fetch_artist_image(&endpoint, "token", "Artist")
             .await
+            .unwrap()
             .unwrap();
+        assert_eq!(uri, "spotify:artist:a");
         assert_eq!(image.as_deref(), Some("https://i.scdn.co/image/a"));
+        let endpoint = mock_playback_server(
+            "200 OK",
+            "Content-Type: application/json
+",
+            r#"{"artists":{"items":[{"uri":"spotify:artist:a","name":"artist","images":[]}]}}"#,
+        )
+        .await;
+        let (uri, _) = fetch_artist_image(&endpoint, "token", "AR-tist")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(uri, "spotify:artist:a");
     }
 
     #[tokio::test]

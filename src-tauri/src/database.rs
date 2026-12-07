@@ -646,7 +646,7 @@ pub async fn artists_without_images(
     pool: &SqlitePool,
     limit: i64,
 ) -> Result<Vec<(i64, String)>, String> {
-    sqlx::query_as("SELECT a.id,a.name FROM artists a LEFT JOIN (SELECT ma.artist_id,SUM(s.ms_played) AS total FROM media_artists ma JOIN streams s ON s.media_id=ma.media_id GROUP BY ma.artist_id) t ON t.artist_id=a.id WHERE a.image_path IS NULL ORDER BY t.total DESC,a.id LIMIT ?")
+    sqlx::query_as("SELECT a.id,a.name FROM artists a LEFT JOIN (SELECT ma.artist_id,SUM(s.ms_played) AS total FROM media_artists ma JOIN streams s ON s.media_id=ma.media_id GROUP BY ma.artist_id) t ON t.artist_id=a.id WHERE a.image_path IS NULL OR (a.image_path<>'' AND a.spotify_uri IS NULL) ORDER BY t.total DESC,a.id LIMIT ?")
         .bind(limit)
         .fetch_all(pool)
         .await
@@ -655,16 +655,65 @@ pub async fn artists_without_images(
 
 pub async fn save_artist_images(
     pool: &SqlitePool,
-    images: &[(i64, Option<String>)],
+    images: &[(i64, Option<(String, Option<String>)>)],
 ) -> Result<(), String> {
     let mut tx = pool.begin().await.map_err(|e| e.to_string())?;
-    for (id, url) in images {
-        sqlx::query("UPDATE artists SET image_path=? WHERE id=?")
-            .bind(url.as_deref().unwrap_or(""))
-            .bind(id)
-            .execute(&mut *tx)
-            .await
-            .map_err(|e| e.to_string())?;
+    for (id, found) in images {
+        let Some((uri, url)) = found else {
+            sqlx::query("UPDATE artists SET image_path=COALESCE(image_path,'') WHERE id=?")
+                .bind(id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?;
+            continue;
+        };
+        let url = url.as_deref().unwrap_or("");
+        let other: Option<(i64, Option<String>)> =
+            sqlx::query_as("SELECT id,image_path FROM artists WHERE spotify_uri=? AND id<>?")
+                .bind(uri)
+                .bind(id)
+                .fetch_optional(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?;
+        let mut keep = *id;
+        if let Some((other_id, other_image)) = other {
+            let other_has_image = other_image.is_some_and(|image| !image.is_empty());
+            let (kept, dropped) = if other_has_image || url.is_empty() {
+                (other_id, *id)
+            } else {
+                (*id, other_id)
+            };
+            for table in ["media_artists", "album_artists"] {
+                sqlx::query(&format!(
+                    "UPDATE OR IGNORE {table} SET artist_id=? WHERE artist_id=?"
+                ))
+                .bind(kept)
+                .bind(dropped)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?;
+                sqlx::query(&format!("DELETE FROM {table} WHERE artist_id=?"))
+                    .bind(dropped)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| e.to_string())?;
+            }
+            sqlx::query("DELETE FROM artists WHERE id=?")
+                .bind(dropped)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| e.to_string())?;
+            keep = kept;
+        }
+        sqlx::query(
+            "UPDATE artists SET spotify_uri=?,image_path=COALESCE(NULLIF(image_path,''),?) WHERE id=?",
+        )
+        .bind(uri)
+        .bind(url)
+        .bind(keep)
+        .execute(&mut *tx)
+        .await
+        .map_err(|e| e.to_string())?;
     }
     tx.commit().await.map_err(|e| e.to_string())
 }
@@ -3687,6 +3736,49 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn artists_with_the_same_spotify_id_are_merged_into_the_one_with_an_image() {
+        let pool = SqlitePoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        migrate(&pool).await.unwrap();
+        sqlx::query("INSERT INTO artists(id,name,normalized_name,image_path) VALUES(1,'LEE MU JIN','lee mu jin','https://i.scdn.co/image/a'),(2,'Lee Mujin','lee mujin',NULL)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO media_items(id,identity_key,media_type,title) VALUES(1,'a','MUSIC','A'),(2,'b','MUSIC','B')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO media_artists(media_id,artist_id) VALUES(1,1),(2,2),(1,2)")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let uri = "spotify:artist:a".to_string();
+        let image = Some("https://i.scdn.co/image/a".to_string());
+        assert_eq!(artists_without_images(&pool, 10).await.unwrap().len(), 2);
+        save_artist_images(&pool, &[(1, Some((uri.clone(), image.clone())))])
+            .await
+            .unwrap();
+        save_artist_images(&pool, &[(2, Some((uri, image)))])
+            .await
+            .unwrap();
+        let artists: Vec<(i64, String)> = sqlx::query_as("SELECT id,name FROM artists")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(artists, vec![(1, "LEE MU JIN".to_string())]);
+        let credits: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM media_artists WHERE artist_id=1")
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(credits, 2);
+        assert!(artists_without_images(&pool, 10).await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
     async fn artist_images_are_saved_once_and_shown_in_the_catalog() {
         let pool = SqlitePoolOptions::new()
             .max_connections(1)
@@ -3705,7 +3797,13 @@ mod tests {
         save_artist_images(
             &pool,
             &[
-                (missing[0].0, Some("https://i.scdn.co/image/a".into())),
+                (
+                    missing[0].0,
+                    Some((
+                        "spotify:artist:a".into(),
+                        Some("https://i.scdn.co/image/a".into()),
+                    )),
+                ),
                 (missing[1].0, None),
             ],
         )
