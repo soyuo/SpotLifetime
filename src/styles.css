@@ -51,7 +51,7 @@
 .onboarding-content.appearance-step{padding-top:24px;padding-bottom:16px}
 .onboarding-content.appearance-step .appearance-form{gap:12px;margin:0 0 14px}
 .onboarding-content.appearance-step .theme-preview{height:56px}
-.onboarding-content.appearance-step .welcome-copy{margin-bottom:0}
-.onboarding-content.appearance-step .welcome-copy h1{font-size:32px;margin-bottom:8px}
+.onboarding-content.appearance-step .progress{margin-bottom:20px}.onboarding-content.appearance-step .welcome-copy{margin-top:8px;margin-bottom:20px}
+.onboarding-content.appearance-step .welcome-copy h1{font-size:32px;margin-bottom:12px}
 .onboarding-content.appearance-step .welcome-copy p{font-size:14px;line-height:1.4}
 @media(max-height:700px){.onboarding-content.appearance-step{padding-top:14px;padding-bottom:10px}.onboarding-content.appearance-step .theme-preview{height:28px}.onboarding-content.appearance-step .theme-card{padding:10px}.onboarding-content.appearance-step .appearance-form{gap:8px;margin-bottom:8px}.onboarding-content.appearance-step .welcome-copy h1{font-size:24px;margin-bottom:2px}.onboarding-content.appearance-step .welcome-copy p{font-size:13px}.onboarding-content.appearance-step .segmented button{padding:5px}}
