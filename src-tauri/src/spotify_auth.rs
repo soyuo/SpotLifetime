@@ -500,14 +500,18 @@ pub async fn artist_images(
     let access_token = valid_access_token(client_id).await?;
     let mut images = Vec::with_capacity(names.len());
     for (id, name) in names {
-        let endpoint = format!(
-            "https://api.spotify.com/v1/search?type=artist&limit=5&q={}",
-            encode_query(&format!("artist:\"{name}\""))
-        );
-        images.push((
-            *id,
-            fetch_artist_image(&endpoint, &access_token, name).await?,
-        ));
+        let mut found = None;
+        for query in [format!("artist:\"{name}\""), name.clone()] {
+            let endpoint = format!(
+                "https://api.spotify.com/v1/search?type=artist&limit=5&q={}",
+                encode_query(&query)
+            );
+            found = fetch_artist_image(&endpoint, &access_token, name).await?;
+            if found.is_some() {
+                break;
+            }
+        }
+        images.push((*id, found));
     }
     Ok(images)
 }
