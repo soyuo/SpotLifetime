@@ -86,6 +86,11 @@ async function loadOverview(profileId: string, selectedYear: number): Promise<Ov
   return { statistics, years: [...years.values()], days: activity.days, analytics, tracks, artists, albums, recent, status };
 }
 
+export function formatClock(ms: number) {
+  const seconds = Math.floor(ms / 1000);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
 function formatDuration(ms: number) {
   const minutes = Math.floor(ms / 60_000);
   const hours = Math.floor(minutes / 60);
@@ -94,7 +99,7 @@ function formatDuration(ms: number) {
   return { minutes, hours, days, years };
 }
 
-export default function Overview({ profileId, preferences }: { profileId: string; preferences: AppearancePreferences }) {
+export default function Overview({ profileId, preferences, nowPlaying = "", nowPlayingProgress = null }: { profileId: string; preferences: AppearancePreferences; nowPlaying?: string; nowPlayingProgress?: [number, number] | null }) {
   const { t } = useI18n();
   const { listeningUnit } = usePreferences();
   const currentYear = new Date().getUTCFullYear();
@@ -135,7 +140,7 @@ export default function Overview({ profileId, preferences }: { profileId: string
     rankings: <div className="overview-rankings">{([[t("Top Tracks"), data.tracks], [t("Top Artists"), data.artists], [t("Top Albums"), data.albums]] as const).map(([title, rows]) => <article className="overview-card overview-ranking" key={title}><h2>{title}</h2>{rows.map((row, index) => <div className="overview-rank" key={row.mediaId}><b>{index + 1}</b><span className="overview-cover">?</span><div><strong title={row.title}>{row.title}</strong><small>{row.plays.toLocaleString()} {t("plays")}</small></div><span>{Math.round(row.listeningMs / 60_000).toLocaleString()} {t("min")}</span></div>)}</article>)}</div>,
     heatmap: <article className="overview-card overview-heatmap"><header><h2>{t("Activity Heatmap")}</h2><span>{selectedYear} {t("Less")} <i aria-hidden="true"/> <i aria-hidden="true"/> <i aria-hidden="true"/> <i aria-hidden="true"/> {t("More")}</span></header><div className="overview-days" role="list" aria-label={`${t("Activity Heatmap")} ${selectedYear}`}>{days.map(({ date, row }) => <i role="listitem" aria-label={`${dateKey(date)}: ${row ? Math.round(row.listeningMs / 60_000) : 0} ${t("min")}`} key={date.toISOString()} title={`${dateKey(date)}: ${row ? Math.round(row.listeningMs / 60_000) : 0} ${t("min")}`} data-level={row ? Math.min(4, Math.ceil(row.listeningMs / selectedMaxDay * 4)) : 0} />)}</div><details className="chart-data"><summary>{t("View chart data")}</summary><table><caption>{t("Daily listening activity")}</caption><thead><tr><th scope="col">{t("Date")}</th><th scope="col">{t("Listening time")}</th><th scope="col">{t("Plays")}</th></tr></thead><tbody>{days.map(({ date, row }) => <tr key={date.toISOString()}><th scope="row">{dateKey(date)}</th><td>{Math.round((row?.listeningMs ?? 0) / 60_000)} {t("min")}</td><td>{row?.plays ?? 0}</td></tr>)}</tbody></table></details></article>,
     highlights: <div className="overview-highlights">{[[t("Longest listening day"), longestDay ? `${(longestDay.listeningMs / 3_600_000).toFixed(1)} hr` : "?", longestDay?.period], [t("Longest streak"), `${dayStreak.best} ${t("days")}`, null], [t("Most active hour"), activeHour?.label ?? "?", null], [t("Most active weekday"), activeWeekday?.label ?? "?", null]].map(([label, value, note]) => <article className="overview-stat" key={String(label)}><span>{label}</span><strong>{value}</strong>{note && <small>{note}</small>}</article>)}</div>,
-    recent: <article className="overview-card overview-recent"><header><h2>{t("Recent History")}</h2><button onClick={() => window.dispatchEvent(new CustomEvent("spotlifetime:navigate", { detail: "history" }))}>{t("View all")}</button></header>{data.recent.map(row => <div className="overview-recent-row" key={row.streamId}><time>{new Date(row.endedAt).toLocaleString()}</time><span className="overview-cover">{row.imageUrl ? <img src={row.imageUrl} alt="" loading="lazy" /> : <NavIcon name="music" />}</span><div><strong>{row.title}</strong><small>{row.artist ?? t("Unknown artist")}</small></div><span>{Math.floor(row.msPlayed / 60_000)}m {Math.floor(row.msPlayed % 60_000 / 1000)}s</span></div>)}</article>,
+    recent: <article className="overview-card overview-recent"><header><h2>{t("Recent History")}</h2><button onClick={() => window.dispatchEvent(new CustomEvent("spotlifetime:navigate", { detail: "history" }))}>{t("View all")}</button></header>{nowPlaying && nowPlayingProgress && <div className="overview-now"><strong>{nowPlaying}</strong><progress value={nowPlayingProgress[0]} max={nowPlayingProgress[1]} aria-label={t("Playback progress")} /><small>{formatClock(nowPlayingProgress[0])} / {formatClock(nowPlayingProgress[1])}</small></div>}{data.recent.map(row => <div className="overview-recent-row" key={row.streamId}><time>{new Date(row.endedAt).toLocaleString()}</time><span className="overview-cover">{row.imageUrl ? <img src={row.imageUrl} alt="" loading="lazy" /> : <NavIcon name="music" />}</span><div><strong>{row.title}</strong><small>{row.artist ?? t("Unknown artist")}</small></div><span>{Math.floor(row.msPlayed / 60_000)}m {Math.floor(row.msPlayed % 60_000 / 1000)}s</span></div>)}</article>,
   };
   return <section className="overview-content">
     <header className="overview-heading"><div><h1>{t("Listening Overview")}</h1><p>{t("Your entire listening journey.")}</p></div><button className="overview-export" title={t("Export is available in Data Management")} onClick={() => window.dispatchEvent(new CustomEvent("spotlifetime:navigate", { detail: "settings" }))}>{t("Export")}</button></header>
