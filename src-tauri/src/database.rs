@@ -1879,6 +1879,7 @@ pub struct HistoryEntry {
     pub source: String,
     pub status: String,
     pub reconciliation: Option<String>,
+    pub image_url: Option<String>,
 }
 
 pub async fn history_page(
@@ -1899,7 +1900,7 @@ pub async fn history_page(
 ) -> Result<Vec<HistoryEntry>, String> {
     let order = if newest_first { "DESC" } else { "ASC" };
     let sql = format!(
-        "SELECT s.id,s.ended_at,m.title,a.name,s.ms_played,s.platform,s.skipped,s.shuffle,s.offline,COALESCE((SELECT group_concat(DISTINCT i.source) FROM stream_imports si JOIN import_files f ON f.id=si.import_file_id JOIN imports i ON i.id=f.import_id WHERE si.stream_id=s.id),s.source),s.status,(SELECT outcome FROM stream_reconciliations r WHERE r.official_stream_id=s.id OR r.estimated_stream_id=s.id ORDER BY r.id DESC LIMIT 1) FROM streams s JOIN media_items m ON m.id=s.media_id LEFT JOIN media_artists ma ON ma.media_id=m.id AND ma.is_primary=1 LEFT JOIN artists a ON a.id=ma.artist_id LEFT JOIN albums al ON al.id=m.album_id WHERE s.profile_id=? AND s.status IN ('CONFIRMED','ESTIMATED','RECONCILED') AND m.media_type='MUSIC' AND (?='' OR m.title LIKE ? OR COALESCE(a.name,'') LIKE ? OR COALESCE(al.name,'') LIKE ?) AND (? IS NULL OR s.platform=?) AND (? IS NULL OR EXISTS(SELECT 1 FROM stream_imports si JOIN import_files f ON f.id=si.import_file_id JOIN imports i ON i.id=f.import_id WHERE si.stream_id=s.id AND i.source=?) OR s.source=? ) AND (? IS NULL OR s.status=?) AND (? IS NULL OR s.skipped=?) AND (? IS NULL OR s.shuffle=?) AND (? IS NULL OR s.offline=?) AND (? IS NULL OR s.ended_at>=?) AND (? IS NULL OR s.ended_at<?) ORDER BY s.ended_at {order},s.id {order} LIMIT ? OFFSET ?"
+        "SELECT s.id,s.ended_at,m.title,a.name,s.ms_played,s.platform,s.skipped,s.shuffle,s.offline,COALESCE((SELECT group_concat(DISTINCT i.source) FROM stream_imports si JOIN import_files f ON f.id=si.import_file_id JOIN imports i ON i.id=f.import_id WHERE si.stream_id=s.id),s.source),s.status,(SELECT outcome FROM stream_reconciliations r WHERE r.official_stream_id=s.id OR r.estimated_stream_id=s.id ORDER BY r.id DESC LIMIT 1),NULLIF(al.image_path,'') FROM streams s JOIN media_items m ON m.id=s.media_id LEFT JOIN media_artists ma ON ma.media_id=m.id AND ma.is_primary=1 LEFT JOIN artists a ON a.id=ma.artist_id LEFT JOIN albums al ON al.id=m.album_id WHERE s.profile_id=? AND s.status IN ('CONFIRMED','ESTIMATED','RECONCILED') AND m.media_type='MUSIC' AND (?='' OR m.title LIKE ? OR COALESCE(a.name,'') LIKE ? OR COALESCE(al.name,'') LIKE ?) AND (? IS NULL OR s.platform=?) AND (? IS NULL OR EXISTS(SELECT 1 FROM stream_imports si JOIN import_files f ON f.id=si.import_file_id JOIN imports i ON i.id=f.import_id WHERE si.stream_id=s.id AND i.source=?) OR s.source=? ) AND (? IS NULL OR s.status=?) AND (? IS NULL OR s.skipped=?) AND (? IS NULL OR s.shuffle=?) AND (? IS NULL OR s.offline=?) AND (? IS NULL OR s.ended_at>=?) AND (? IS NULL OR s.ended_at<?) ORDER BY s.ended_at {order},s.id {order} LIMIT ? OFFSET ?"
     );
     sqlx::query_as::<
         _,
@@ -1915,6 +1916,7 @@ pub async fn history_page(
             Option<bool>,
             String,
             String,
+            Option<String>,
             Option<String>,
         ),
     >(&sql)
@@ -1960,6 +1962,7 @@ pub async fn history_page(
                     source,
                     status,
                     reconciliation,
+                    image_url,
                 )| HistoryEntry {
                     stream_id,
                     ended_at,
@@ -1973,6 +1976,7 @@ pub async fn history_page(
                     source,
                     status,
                     reconciliation,
+                    image_url,
                 },
             )
             .collect()
@@ -4329,6 +4333,14 @@ mod tests {
             .unwrap();
         import_history(&pool, "p", "history.json", br#"[{"ts":"2024-01-02T03:04:05Z","ms_played":10000,"platform":"Android","spotify_track_uri":"spotify:track:x","master_metadata_track_name":"X","spotify_track_uri":"spotify:track:a","master_metadata_track_name":"Amber"},{"ts":"2024-02-02T03:04:05Z","ms_played":20000,"platform":"Web Player","spotify_track_uri":"spotify:track:y","master_metadata_track_name":"Y","spotify_track_uri":"spotify:track:b","master_metadata_track_name":"Blue"}]"#).await.unwrap();
         import_history(&pool, "other", "other.json", br#"[{"ts":"2024-02-02T03:04:05Z","ms_played":30000,"platform":"Android","spotify_track_uri":"spotify:track:x","master_metadata_track_name":"X","spotify_track_uri":"spotify:track:c","master_metadata_track_name":"Amber"}]"#).await.unwrap();
+        sqlx::query("INSERT INTO albums(id,name,image_path) VALUES(900,'Cover','https://i.scdn.co/c')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("UPDATE media_items SET album_id=900 WHERE title='Amber'")
+            .execute(&pool)
+            .await
+            .unwrap();
         let rows = history_page(
             &pool,
             "p",
@@ -4354,6 +4366,7 @@ mod tests {
         );
         assert_eq!(rows[0].source, "SPOTIFY_EXTENDED_EXPORT");
         assert_eq!(rows[0].status, "CONFIRMED");
+        assert_eq!(rows[0].image_url.as_deref(), Some("https://i.scdn.co/c"));
         sqlx::query("UPDATE streams SET skipped=1,shuffle=1,offline=0 WHERE profile_id='p' AND ended_at LIKE '2024-01-02%'")
             .execute(&pool)
             .await
