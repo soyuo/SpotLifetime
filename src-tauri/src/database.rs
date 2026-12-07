@@ -575,9 +575,14 @@ pub async fn record_live_estimate(
         .fetch_one(&mut *tx)
         .await
         .map_err(|e| e.to_string())?;
-    sqlx::query("INSERT INTO streams(profile_id,media_id,ended_at,started_at,ms_played,platform,source,status,fingerprint) VALUES(?,?,?,?,?,'SPOTIFY_API','LIVE_TRACKER','ESTIMATED',?)")
-        .bind(profile_id).bind(media_id).bind(ended_at).bind(started_at).bind(ms_played as i64).bind(fingerprint)
+    let extended = sqlx::query("UPDATE streams SET ended_at=?1,ms_played=ms_played+?2,fingerprint=?3 WHERE id=(SELECT id FROM streams WHERE profile_id=?4 AND media_id=?5 AND source='LIVE_TRACKER' AND status='ESTIMATED' AND ABS(julianday(?6)-julianday(ended_at))<=5.0/86400 ORDER BY ended_at DESC LIMIT 1)")
+        .bind(ended_at).bind(ms_played as i64).bind(&fingerprint).bind(profile_id).bind(media_id).bind(started_at)
         .execute(&mut *tx).await.map_err(|e| e.to_string())?;
+    if extended.rows_affected() == 0 {
+        sqlx::query("INSERT INTO streams(profile_id,media_id,ended_at,started_at,ms_played,platform,source,status,fingerprint) VALUES(?,?,?,?,?,'SPOTIFY_API','LIVE_TRACKER','ESTIMATED',?)")
+            .bind(profile_id).bind(media_id).bind(ended_at).bind(started_at).bind(ms_played as i64).bind(fingerprint)
+            .execute(&mut *tx).await.map_err(|e| e.to_string())?;
+    }
     tx.commit().await.map_err(|e| e.to_string())
 }
 
@@ -2110,10 +2115,10 @@ pub async fn catalog_page(
                 "SELECT m.id,m.title,stats.plays,stats.listening_ms,al.name,(SELECT group_concat(a.name, ', ') FROM media_artists ma JOIN artists a ON a.id=ma.artist_id WHERE ma.media_id=m.id ORDER BY ma.credit_order),stats.listening_ms/NULLIF(stats.plays,0),stats.skipped*100/NULLIF(stats.plays,0),stats.first_played,stats.last_played,stats.listening_days,m.spotify_uri,NULL,al.image_path FROM profile_media_stats stats JOIN media_items m ON m.id=stats.media_id LEFT JOIN albums al ON al.id=m.album_id WHERE stats.profile_id=? AND m.media_type='MUSIC' AND m.title LIKE ? ORDER BY {sort} LIMIT ? OFFSET ?"
             ),
             "artists" => format!(
-                "SELECT a.id,a.name,SUM(stats.plays),SUM(stats.listening_ms),NULL,NULL,SUM(stats.listening_ms)/NULLIF(SUM(stats.plays),0),SUM(stats.skipped)*100/NULLIF(SUM(stats.plays),0),MIN(stats.first_played),MAX(stats.last_played),NULL,NULL,NULL,a.image_path FROM profile_media_stats stats JOIN media_artists ma ON ma.media_id=stats.media_id JOIN artists a ON a.id=ma.artist_id WHERE stats.profile_id=? AND a.name LIKE ? GROUP BY a.id,a.name ORDER BY {sort} LIMIT ? OFFSET ?"
+                "SELECT a.id,a.name AS title,SUM(stats.plays) AS plays,SUM(stats.listening_ms) AS listening_ms,NULL,NULL,SUM(stats.listening_ms)/NULLIF(SUM(stats.plays),0),SUM(stats.skipped)*100/NULLIF(SUM(stats.plays),0),MIN(stats.first_played) AS first_played,MAX(stats.last_played) AS last_played,(SELECT COUNT(DISTINCT substr(s.ended_at,1,10)) FROM streams s JOIN media_artists x ON x.media_id=s.media_id WHERE s.profile_id=stats.profile_id AND s.status='CONFIRMED' AND x.artist_id=a.id),NULL,NULL,a.image_path FROM profile_media_stats stats JOIN media_artists ma ON ma.media_id=stats.media_id JOIN artists a ON a.id=ma.artist_id WHERE stats.profile_id=? AND a.name LIKE ? GROUP BY a.id,a.name ORDER BY {sort} LIMIT ? OFFSET ?"
             ),
             _ => format!(
-                "SELECT a.id,a.name,SUM(stats.plays),SUM(stats.listening_ms),NULL,NULL,SUM(stats.listening_ms)/NULLIF(SUM(stats.plays),0),SUM(stats.skipped)*100/NULLIF(SUM(stats.plays),0),MIN(stats.first_played),MAX(stats.last_played),NULL,NULL,a.album_type,a.image_path FROM profile_media_stats stats JOIN media_items m ON m.id=stats.media_id JOIN albums a ON a.id=m.album_id WHERE stats.profile_id=? AND a.name LIKE ? GROUP BY a.id,a.name ORDER BY {sort} LIMIT ? OFFSET ?"
+                "SELECT a.id,a.name AS title,SUM(stats.plays) AS plays,SUM(stats.listening_ms) AS listening_ms,NULL,NULL,SUM(stats.listening_ms)/NULLIF(SUM(stats.plays),0),SUM(stats.skipped)*100/NULLIF(SUM(stats.plays),0),MIN(stats.first_played) AS first_played,MAX(stats.last_played) AS last_played,(SELECT COUNT(DISTINCT substr(s.ended_at,1,10)) FROM streams s JOIN media_items m2 ON m2.id=s.media_id WHERE s.profile_id=stats.profile_id AND s.status='CONFIRMED' AND m2.album_id=a.id),NULL,a.album_type,a.image_path FROM profile_media_stats stats JOIN media_items m ON m.id=stats.media_id JOIN albums a ON a.id=m.album_id WHERE stats.profile_id=? AND a.name LIKE ? GROUP BY a.id,a.name ORDER BY {sort} LIMIT ? OFFSET ?"
             ),
         };
         sqlx::query_as::<
@@ -3353,6 +3358,46 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn contiguous_live_samples_extend_one_play() {
+        let pool = memory_db().await;
+        migrate(&pool).await.unwrap();
+        sqlx::query("INSERT INTO profiles(id,name) VALUES ('default','Local')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        for (ended, started) in [
+            ("2025-01-01T00:00:30Z", "2025-01-01T00:00:00Z"),
+            ("2025-01-01T00:01:00Z", "2025-01-01T00:00:30Z"),
+            ("2025-01-01T00:01:30Z", "2025-01-01T00:01:00Z"),
+            ("2025-01-01T00:10:30Z", "2025-01-01T00:10:00Z"),
+        ] {
+            record_live_estimate(
+                &pool,
+                "default",
+                "spotify:track:abc",
+                "T",
+                ended,
+                started,
+                30_000,
+            )
+            .await
+            .unwrap();
+        }
+        let rows: Vec<(i64, String)> =
+            sqlx::query_as("SELECT ms_played,ended_at FROM streams ORDER BY ended_at")
+                .fetch_all(&pool)
+                .await
+                .unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                (90_000, "2025-01-01T00:01:30Z".to_owned()),
+                (30_000, "2025-01-01T00:10:30Z".to_owned())
+            ]
+        );
+    }
+
+    #[tokio::test]
     async fn live_samples_are_estimated_and_do_not_enter_confirmed_totals() {
         let pool = memory_db().await;
         migrate(&pool).await.unwrap();
@@ -4014,6 +4059,13 @@ mod tests {
         import_history(&pool, "other", "other.json", br#"[{"ts":"2024-01-03T03:04:05Z","ms_played":90000,"spotify_track_uri":"spotify:track:a","master_metadata_track_name":"Amber"}]"#)
             .await
             .unwrap();
+
+        for kind in ["albums", "artists"] {
+            let rows = catalog_page(&pool, "p", kind, "", "listening", None, None, 50, 0)
+                .await
+                .unwrap();
+            assert_eq!(rows[0].listening_days, Some(2), "{kind}");
+        }
 
         let all = catalog_page(
             &pool,
