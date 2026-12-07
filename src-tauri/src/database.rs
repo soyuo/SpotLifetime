@@ -551,6 +551,20 @@ pub async fn delete_import_file(
     tx.commit().await.map_err(|e| e.to_string())
 }
 
+pub async fn set_live_platform(
+    pool: &SqlitePool,
+    spotify_uri: &str,
+    platform: &str,
+) -> Result<(), String> {
+    sqlx::query("UPDATE streams SET platform=?1 WHERE id=(SELECT s.id FROM streams s JOIN media_items m ON m.id=s.media_id WHERE m.spotify_uri=?2 AND s.source='LIVE_TRACKER' ORDER BY s.ended_at DESC LIMIT 1)")
+        .bind(platform)
+        .bind(spotify_uri)
+        .execute(pool)
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 pub async fn record_live_estimate(
     pool: &SqlitePool,
     profile_id: &str,
@@ -646,7 +660,7 @@ pub async fn artists_without_images(
     pool: &SqlitePool,
     limit: i64,
 ) -> Result<Vec<(i64, String)>, String> {
-    sqlx::query_as("SELECT a.id,a.name FROM artists a LEFT JOIN (SELECT ma.artist_id,SUM(s.ms_played) AS total FROM media_artists ma JOIN streams s ON s.media_id=ma.media_id GROUP BY ma.artist_id) t ON t.artist_id=a.id WHERE a.image_path IS NULL OR (a.image_path<>'' AND a.spotify_uri IS NULL) ORDER BY t.total DESC,a.id LIMIT ?")
+    sqlx::query_as("SELECT a.id,a.name FROM artists a LEFT JOIN (SELECT ma.artist_id,SUM(s.ms_played) AS total FROM media_artists ma JOIN streams s ON s.media_id=ma.media_id GROUP BY ma.artist_id) t ON t.artist_id=a.id WHERE a.spotify_uri IS NULL ORDER BY t.total DESC,a.id LIMIT ?")
         .bind(limit)
         .fetch_all(pool)
         .await
@@ -3836,7 +3850,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(artists_without_images(&pool, 10).await.unwrap().is_empty());
+        assert_eq!(artists_without_images(&pool, 10).await.unwrap().len(), 1);
         let image: String =
             sqlx::query_scalar("SELECT image_path FROM artists WHERE name='Artist'")
                 .fetch_one(&pool)

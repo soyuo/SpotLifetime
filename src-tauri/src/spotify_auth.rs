@@ -184,8 +184,9 @@ pub struct CurrentPlayback {
     pub image_url: Option<String>,
     #[serde(skip)]
     pub album: Option<PlaybackAlbum>,
-    #[serde(skip)]
     pub duration_ms: Option<u64>,
+    #[serde(skip)]
+    pub platform: Option<String>,
 }
 
 fn retry_after_seconds(header: Option<&str>) -> u64 {
@@ -206,6 +207,9 @@ struct PlaybackApiResponse {
 #[derive(Deserialize, Debug)]
 struct PlaybackDevice {
     id: Option<String>,
+    name: Option<String>,
+    #[serde(rename = "type")]
+    device_type: Option<String>,
 }
 
 #[derive(Deserialize, Debug)]
@@ -336,6 +340,9 @@ pub async fn current_playback(client_id: &str) -> Result<Option<CurrentPlayback>
         TrackerState::Paused
     };
     let item = playback.item;
+    let platform = playback.device.as_ref().and_then(|device| {
+        Some(format!("{} ({})", device.device_type.as_ref()?, device.name.as_ref()?))
+    });
     let device_id = playback.device.and_then(|device| device.id);
     Ok(Some(CurrentPlayback {
         state,
@@ -354,6 +361,7 @@ pub async fn current_playback(client_id: &str) -> Result<Option<CurrentPlayback>
         duration_ms: item.as_ref().and_then(|item| item.duration_ms),
         uri: item.map(|item| item.uri),
         device_id,
+        platform,
     }))
 }
 
