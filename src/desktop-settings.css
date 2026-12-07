@@ -141,5 +141,5 @@
   color: var(--app-accent);
 }
 
-.settings-spotify-actions{grid-template-columns:repeat(2,max-content)}
+.settings-spotify-actions{grid-template-columns:repeat(3,max-content)}
 .settings-layout .management-card p a{text-decoration:underline}
