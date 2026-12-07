@@ -812,7 +812,7 @@ async fn enrich_spotify_artists(
     client_id: String,
     database: tauri::State<'_, sqlx::SqlitePool>,
 ) -> Result<usize, String> {
-    let missing = database::artists_without_images(&database, 20).await?;
+    let missing = database::artists_without_images(&database, 50).await?;
     let images = spotify_auth::artist_images(&client_id, &missing).await?;
     database::save_artist_images(&database, &images).await?;
     Ok(images.len())
