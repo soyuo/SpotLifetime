@@ -80,3 +80,5 @@ All four dialogs (catalog detail, Global Search, reconciliation preview, export)
 ### Hover state review (2026-12-07)
 
 The stylesheet defines six hover rules. Five only switch to existing theme tokens and keep their contrast. `.primary:hover` used a fixed bright green, which put light text on it in the light theme at about 1.5:1 and ignored the chosen accent. It now brightens the current accent by 5%, which keeps the text above 4.5:1 on all four light theme accents. The ratios come from the token values, not from a rendered hover. Spoken screen-reader output was not tested and remains open on #85.
+
+Measured with a real mouse hover through Edge DevTools (dark and light, `:hover` confirmed active): primary button text on the hovered accent is readable (light theme: white on #007a33 brightened 5%); inactive nav item 15.52:1 dark and 14.84:1 light; Tracks table row text 7.38:1 dark and 6.77:1 light. Of the six hover rules in the stylesheet, the three Global Search ones were not measured; they reuse the same tokens.
