@@ -732,7 +732,30 @@ pub async fn record_recent_plays(
     .await
     .map_err(|e| e.to_string())?;
     let mut inserted = 0;
-    for play in plays {
+    let mut newest_first: Vec<_> = plays.iter().collect();
+    newest_first.sort_by(|a, b| b.played_at.cmp(&a.played_at));
+    for (index, play) in newest_first.iter().copied().enumerate() {
+        let previous_end = newest_first
+            .get(index + 1)
+            .map(|previous| previous.played_at.clone())
+            .or_else(|| newest.clone());
+        let gap_ms: Option<i64> = match previous_end {
+            Some(previous_end) => sqlx::query_scalar(
+                "SELECT CAST(ROUND((julianday(?1)-julianday(?2))*86400000) AS INTEGER)",
+            )
+            .bind(&play.played_at)
+            .bind(previous_end)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| e.to_string())?,
+            None => None,
+        };
+        let duration = play.duration_ms.map(|ms| ms as i64);
+        let played_ms = match (duration, gap_ms) {
+            (Some(duration), Some(gap)) => duration.min(gap.max(0)),
+            (Some(duration), None) => duration,
+            (None, gap) => gap.unwrap_or(0).max(0),
+        };
         let fingerprint = format!("recent:{profile_id}:{}:{}", play.uri, play.played_at);
         let skip: bool = sqlx::query_scalar(
             "SELECT (?1 IS NOT NULL AND julianday(?2) <= julianday(?1)) OR EXISTS(SELECT 1 FROM streams WHERE profile_id=?3 AND fingerprint=?4) OR EXISTS(SELECT 1 FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=?3 AND m.identity_key=?5 AND ABS(julianday(s.ended_at)-julianday(?2))*86400 <= 300)",
@@ -755,8 +778,8 @@ pub async fn record_recent_plays(
             .fetch_one(&mut *tx)
             .await
             .map_err(|e| e.to_string())?;
-        sqlx::query("INSERT INTO streams(profile_id,media_id,ended_at,ms_played,platform,source,status,fingerprint) VALUES(?,?,?,0,'SPOTIFY_API','LIVE_TRACKER','ESTIMATED',?)")
-            .bind(profile_id).bind(media_id).bind(&play.played_at).bind(fingerprint)
+        sqlx::query("INSERT INTO streams(profile_id,media_id,ended_at,ms_played,platform,source,status,fingerprint) VALUES(?,?,?,?,'SPOTIFY_API','LIVE_TRACKER','ESTIMATED',?)")
+            .bind(profile_id).bind(media_id).bind(&play.played_at).bind(played_ms).bind(fingerprint)
             .execute(&mut *tx).await.map_err(|e| e.to_string())?;
         if let Some(album) = &play.album {
             save_album_metadata(&mut tx, &play.uri, album).await?;
@@ -3845,6 +3868,7 @@ mod tests {
             uri: uri.into(),
             title: "Title".into(),
             played_at: played_at.into(),
+            duration_ms: Some(200_000),
             album: Some(crate::spotify_auth::PlaybackAlbum {
                 uri: "spotify:album:a".into(),
                 name: "Album".into(),
@@ -3855,14 +3879,20 @@ mod tests {
         let plays = [
             play("spotify:track:old", "2024-01-02T03:04:00.000Z"),
             play("spotify:track:new", "2024-01-02T04:00:00.000Z"),
+            play("spotify:track:skipped", "2024-01-02T04:01:00.000Z"),
         ];
-        assert_eq!(record_recent_plays(&pool, "p", &plays).await.unwrap(), 1);
+        assert_eq!(record_recent_plays(&pool, "p", &plays).await.unwrap(), 2);
         assert_eq!(record_recent_plays(&pool, "p", &plays).await.unwrap(), 0);
         let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM streams")
             .fetch_one(&pool)
             .await
             .unwrap();
-        assert_eq!(total, 2);
+        assert_eq!(total, 3);
+        let played: Vec<i64> = sqlx::query_scalar("SELECT s.ms_played FROM streams s JOIN media_items m ON m.id=s.media_id WHERE m.identity_key IN ('spotify:track:new','spotify:track:skipped') ORDER BY s.ended_at")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+        assert_eq!(played, vec![200_000, 60_000]);
         let album_type: String = sqlx::query_scalar("SELECT a.album_type FROM media_items m JOIN albums a ON a.id=m.album_id WHERE m.identity_key='spotify:track:new'")
             .fetch_one(&pool)
             .await

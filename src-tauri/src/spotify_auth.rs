@@ -370,6 +370,7 @@ pub struct RecentPlay {
     pub uri: String,
     pub title: String,
     pub played_at: String,
+    pub duration_ms: Option<u64>,
     pub album: Option<PlaybackAlbum>,
 }
 
@@ -410,6 +411,7 @@ async fn fetch_recently_played(
             uri: item.track.uri,
             title: item.track.name,
             played_at: item.played_at,
+            duration_ms: item.track.duration_ms,
             album: item.track.album,
         })
         .collect())
