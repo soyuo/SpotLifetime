@@ -46,3 +46,12 @@
 .nav-item.nav-subitem{height:30px;padding-left:42px;font-size:13px}
 .tracks-table td.text-col,.tracks-table th.text-col{text-align:left}
 .media-card-artists .media-rank{color:var(--app-text)}
+
+.language{appearance:none;padding:11px 36px 11px 14px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='6' fill='none' stroke='%23a7a7a7' stroke-width='1.5'%3E%3Cpath d='m1 1 4 4 4-4'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 14px center}
+.onboarding-content.appearance-step{padding-top:24px;padding-bottom:16px}
+.onboarding-content.appearance-step .appearance-form{gap:12px;margin:0 0 14px}
+.onboarding-content.appearance-step .theme-preview{height:56px}
+.onboarding-content.appearance-step .welcome-copy{margin-bottom:0}
+.onboarding-content.appearance-step .welcome-copy h1{font-size:32px;margin-bottom:8px}
+.onboarding-content.appearance-step .welcome-copy p{font-size:14px;line-height:1.4}
+@media(max-height:700px){.onboarding-content.appearance-step{padding-top:14px;padding-bottom:10px}.onboarding-content.appearance-step .theme-preview{height:28px}.onboarding-content.appearance-step .theme-card{padding:10px}.onboarding-content.appearance-step .appearance-form{gap:8px;margin-bottom:8px}.onboarding-content.appearance-step .welcome-copy h1{font-size:24px;margin-bottom:2px}.onboarding-content.appearance-step .welcome-copy p{font-size:13px}.onboarding-content.appearance-step .segmented button{padding:5px}}
