@@ -72,3 +72,7 @@ axe-core color-contrast was run in headless Edge with the Korean language on the
 ### Search input focus indicator (2026-12-07)
 
 A CSS review found that the top-bar search field and the Global Search dialog input remove the native input outline without a replacement, so keyboard focus was not visible there. Both containers now show a 2px accent outline on `:focus-within`. This was a stylesheet review plus the existing axe runs; real keyboard focus order and visibility across the rest of the app were not re-measured.
+
+### Dialog keyboard behavior review (2026-12-07)
+
+All four dialogs (catalog detail, Global Search, reconciliation preview, export) have `role="dialog"`, `aria-modal="true"` and an accessible name, and use the shared `useDialogFocus` hook, which moves focus into the dialog, traps Tab and Shift+Tab, closes on Escape and returns focus to the previously focused control. This is a code review; spoken screen-reader output and pointer hover states were not tested and remain open on #85.
