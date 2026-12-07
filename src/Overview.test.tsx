@@ -29,6 +29,6 @@ describe("overview chart alternatives", () => {
     const yearDetails = screen.getAllByText("View chart data")[0].closest("details");
     yearDetails?.querySelector("summary")?.click();
     await waitFor(() => expect(yearDetails?.querySelector("tbody")?.textContent).toContain("2"));
-    expect(yearDetails?.querySelector("tbody")?.textContent).toContain("2026");
+    expect(yearDetails?.querySelectorAll("tbody tr")).toHaveLength(12);
   });
 });
