@@ -76,3 +76,7 @@ A CSS review found that the top-bar search field and the Global Search dialog in
 ### Dialog keyboard behavior review (2026-12-07)
 
 All four dialogs (catalog detail, Global Search, reconciliation preview, export) have `role="dialog"`, `aria-modal="true"` and an accessible name, and use the shared `useDialogFocus` hook, which moves focus into the dialog, traps Tab and Shift+Tab, closes on Escape and returns focus to the previously focused control. This is a code review; spoken screen-reader output and pointer hover states were not tested and remain open on #85.
+
+### Hover state review (2026-12-07)
+
+The stylesheet defines six hover rules. Five only switch to existing theme tokens and keep their contrast. `.primary:hover` used a fixed bright green, which put light text on it in the light theme at about 1.5:1 and ignored the chosen accent. It now brightens the current accent by 5%, which keeps the text above 4.5:1 on all four light theme accents. The ratios come from the token values, not from a rendered hover. Spoken screen-reader output was not tested and remains open on #85.
