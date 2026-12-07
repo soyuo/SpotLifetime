@@ -203,9 +203,10 @@ function App() {
     const poll = async () => {
       let delay = 120_000;
       try {
-        const playback = await invoke<{ state: string; isPlaying: boolean; title: string | null; artist: string | null; imageUrl: string | null } | null>("get_spotify_playback", { clientId: spotifyClientId.trim(), profileId: localStorage.getItem("active-profile-id") ?? "default" });
+        const playback = await invoke<{ state: string; isPlaying: boolean; title: string | null; artist: string | null; imageUrl: string | null; progressMs: number | null; durationMs: number | null } | null>("get_spotify_playback", { clientId: spotifyClientId.trim(), profileId: localStorage.getItem("active-profile-id") ?? "default" });
         setSpotifyPlayback(playback);
-        delay = playback?.isPlaying ? 30_000 : 120_000;
+        const remaining = (playback?.durationMs ?? 0) - (playback?.progressMs ?? 0);
+        delay = playback?.isPlaying ? Math.min(10_000, Math.max(1_500, remaining + 500)) : 120_000;
       } catch (error) {
         const message = String(error);
         setStatus(message);
