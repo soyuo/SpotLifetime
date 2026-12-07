@@ -110,20 +110,20 @@ export default function Library({ trackerState = "DISABLED", nowPlaying = "", op
   }
 
   return <div className="app-shell">
-    <aside className="sidebar"><div className="shell-brand"><BrandLogo />SpotLifetime</div>
-      <button className={`nav-item ${kind === "overview" ? "active" : ""}`} onClick={() => setKind("overview")}><NavIcon name="overview" />{t("Overview")}</button>
+    <nav className="sidebar" aria-label={t("Main")}><div className="shell-brand"><BrandLogo />SpotLifetime</div>
+      <button className={`nav-item ${kind === "overview" ? "active" : ""}`} aria-current={kind === "overview" ? "page" : undefined} onClick={() => setKind("overview")}><NavIcon name="overview" />{t("Overview")}</button>
       <div className="nav-label">{t("LIBRARY")}</div>
-      {(["tracks", "artists", "albums"] as const).map(item => <button key={item} className={`nav-item ${kind === item ? "active" : ""}`} onClick={() => { setKind(item); setPage(0); }}><NavIcon name={item} />{t(item[0].toUpperCase() + item.slice(1))}</button>)}
+      {(["tracks", "artists", "albums"] as const).map(item => <button key={item} className={`nav-item ${kind === item ? "active" : ""}`} aria-current={kind === item ? "page" : undefined} onClick={() => { setKind(item); setPage(0); }}><NavIcon name={item} />{t(item[0].toUpperCase() + item.slice(1))}</button>)}
       <div className="nav-label">{t("ANALYTICS")}</div>
-      <button className={`nav-item ${kind === "analytics" ? "active" : ""}`} onClick={() => setKind("analytics")}><NavIcon name="analytics" />{t("Analytics")}</button>
-      {kind === "analytics" && analyticsViews.map(item => <button key={item} className={`nav-item nav-subitem ${analyticsView === item ? "active" : ""}`} onClick={() => setAnalyticsView(item)}>{t(item)}</button>)}
-      <button className={`nav-item ${kind === "history" ? "active" : ""}`} onClick={() => { setKind("history"); setPage(0); }}><NavIcon name="history" />{t("History")}</button>
-      <button className={`nav-item ${kind === "replay" ? "active" : ""}`} onClick={() => setKind("replay")}><NavIcon name="replay" />{t("Replay")}</button>
+      <button className={`nav-item ${kind === "analytics" ? "active" : ""}`} aria-current={kind === "analytics" ? "page" : undefined} onClick={() => setKind("analytics")}><NavIcon name="analytics" />{t("Analytics")}</button>
+      {kind === "analytics" && analyticsViews.map(item => <button key={item} className={`nav-item nav-subitem ${analyticsView === item ? "active" : ""}`} aria-current={analyticsView === item ? "page" : undefined} onClick={() => setAnalyticsView(item)}>{t(item)}</button>)}
+      <button className={`nav-item ${kind === "history" ? "active" : ""}`} aria-current={kind === "history" ? "page" : undefined} onClick={() => { setKind("history"); setPage(0); }}><NavIcon name="history" />{t("History")}</button>
+      <button className={`nav-item ${kind === "replay" ? "active" : ""}`} aria-current={kind === "replay" ? "page" : undefined} onClick={() => setKind("replay")}><NavIcon name="replay" />{t("Replay")}</button>
       <div className="nav-label">{t("SYSTEM")}</div>
-      <button className={`nav-item ${kind === "data" ? "active" : ""}`} onClick={() => setKind("data")}><NavIcon name="data" />{t("Data Management")}</button>
-      <button className={`nav-item ${kind === "settings" ? "active" : ""}`} onClick={() => { setSettingsSection(null); setKind("settings"); }}><NavIcon name="settings" />{t("Settings")}</button>
+      <button className={`nav-item ${kind === "data" ? "active" : ""}`} aria-current={kind === "data" ? "page" : undefined} onClick={() => setKind("data")}><NavIcon name="data" />{t("Data Management")}</button>
+      <button className={`nav-item ${kind === "settings" ? "active" : ""}`} aria-current={kind === "settings" ? "page" : undefined} onClick={() => { setSettingsSection(null); setKind("settings"); }}><NavIcon name="settings" />{t("Settings")}</button>
       <div className="sidebar-foot"><span className="profile-avatar"><NavIcon name="user" /></span><div><strong>{t("Local library")}</strong><span>{t("Stored on this device")}</span></div></div>
-    </aside>
+    </nav>
     <main className="library-main"><div className="shell-topbar"><span>{t("Library")} / {t(title)}</span><GlobalSearch profileId={profileId} onSelect={handleGlobalSearchSelection} /><NotificationCenter profileId={profileId} onNavigate={handleNotificationNavigation} /></div>{isCatalog && <><div className="catalog-period-tools">
       <label>{t("From")}<input type="date" value={start} onChange={event => { setStart(event.target.value); setPage(0); }} /></label>
       <label>{t("To")}<input type="date" value={end} onChange={event => { setEnd(event.target.value); setPage(0); }} /></label>

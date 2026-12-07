@@ -267,4 +267,12 @@ describe("library workflows", () => {
     fireEvent.click(screen.getByRole("button", { name: /History/ }));
     await waitFor(() => expect(screen.getByText(/fixture database failure/)).toBeTruthy());
   });
+
+  it("marks the current page in the main navigation", () => {
+    renderLibrary();
+    const main = screen.getByRole("navigation", { name: "Main" });
+    fireEvent.click(within(main).getByRole("button", { name: /History/ }));
+    expect(within(main).getByRole("button", { name: /History/ }).getAttribute("aria-current")).toBe("page");
+    expect(within(main).getByRole("button", { name: /Overview/ }).getAttribute("aria-current")).toBeNull();
+  });
 });
