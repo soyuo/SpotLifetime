@@ -823,9 +823,9 @@ async fn enrich_spotify_albums(
     client_id: String,
     database: tauri::State<'_, sqlx::SqlitePool>,
 ) -> Result<usize, String> {
-    let missing = database::tracks_without_album_images(&database, 500).await?;
+    let missing = database::tracks_without_album_images(&database, 100).await?;
     let mut saved = 0;
-    for chunk in missing.chunks(50) {
+    for chunk in missing.chunks(10) {
         let albums = spotify_auth::track_albums(&client_id, chunk).await?;
         let mut connection = database.acquire().await.map_err(|e| e.to_string())?;
         for (track_uri, album) in &albums {
