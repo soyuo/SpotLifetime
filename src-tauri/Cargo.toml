@@ -1,6 +1,6 @@
 [package]
 name = "spotlifetime"
-version = "0.1.13"
+version = "0.2.0"
 description = "A Tauri App"
 authors = ["soyuo"]
 edition = "2024"
