@@ -377,6 +377,7 @@ Object.assign(korean, {
   "Listening days": "감상한 날짜",
   "Daily average": "하루 평균",
   "Listening Activity": "감상 활동",
+  "Monthly listening activity": "월별 감상 활동",
   "Activity year": "활동 연도",
   "Year total": "연간 합계",
   "Top Tracks": "많이 들은 트랙",
