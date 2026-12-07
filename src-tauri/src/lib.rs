@@ -818,6 +818,24 @@ async fn enrich_spotify_artists(
 }
 
 #[tauri::command]
+async fn enrich_spotify_albums(
+    client_id: String,
+    database: tauri::State<'_, sqlx::SqlitePool>,
+) -> Result<usize, String> {
+    let missing = database::tracks_without_album_images(&database, 500).await?;
+    let mut saved = 0;
+    for chunk in missing.chunks(50) {
+        let albums = spotify_auth::track_albums(&client_id, chunk).await?;
+        let mut connection = database.acquire().await.map_err(|e| e.to_string())?;
+        for (track_uri, album) in &albums {
+            database::save_album_metadata(&mut connection, track_uri, album).await?;
+        }
+        saved += albums.len();
+    }
+    Ok(saved)
+}
+
+#[tauri::command]
 async fn recover_spotify_recent_plays(
     client_id: String,
     profile_id: String,
@@ -1725,8 +1743,9 @@ pub fn run() {
             disconnect_spotify,
             get_spotify_playback,
             recover_spotify_recent_plays,
-            enrich_spotify_artists
-            ,get_app_settings,
+            enrich_spotify_artists,
+            enrich_spotify_albums,
+            get_app_settings,
             get_database_location,
             automatic_backup::get_automatic_backup_status,
             automatic_backup::configure_automatic_backups,
