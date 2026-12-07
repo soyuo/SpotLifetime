@@ -183,6 +183,8 @@ pub struct CurrentPlayback {
     pub device_id: Option<String>,
     #[serde(skip)]
     pub album: Option<PlaybackAlbum>,
+    #[serde(skip)]
+    pub duration_ms: Option<u64>,
 }
 
 fn retry_after_seconds(header: Option<&str>) -> u64 {
@@ -211,6 +213,7 @@ struct PlaybackItem {
     artists: Vec<PlaybackArtist>,
     uri: String,
     album: Option<PlaybackAlbum>,
+    duration_ms: Option<u64>,
 }
 
 #[derive(Deserialize, Debug, Clone)]
@@ -346,6 +349,7 @@ pub async fn current_playback(client_id: &str) -> Result<Option<CurrentPlayback>
                 .join(", ")
         }),
         album: item.as_ref().and_then(|item| item.album.clone()),
+        duration_ms: item.as_ref().and_then(|item| item.duration_ms),
         uri: item.map(|item| item.uri),
         device_id,
     }))

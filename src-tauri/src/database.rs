@@ -586,6 +586,22 @@ pub async fn record_live_estimate(
     tx.commit().await.map_err(|e| e.to_string())
 }
 
+pub async fn complete_live_play(
+    pool: &SqlitePool,
+    profile_id: &str,
+    spotify_uri: &str,
+    duration_ms: u64,
+) -> Result<(), String> {
+    sqlx::query("UPDATE streams SET ms_played=MAX(ms_played,?1) WHERE id=(SELECT s.id FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=?2 AND m.spotify_uri=?3 AND s.source='LIVE_TRACKER' AND s.status='ESTIMATED' AND julianday('now')-julianday(s.ended_at)<=120.0/86400 ORDER BY s.ended_at DESC LIMIT 1)")
+        .bind(duration_ms as i64)
+        .bind(profile_id)
+        .bind(spotify_uri)
+        .execute(pool)
+        .await
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
 pub async fn save_album_metadata(
     tx: &mut sqlx::SqliteConnection,
     track_uri: &str,
@@ -3355,6 +3371,42 @@ mod tests {
             tracks_without_album_images(&pool, 10).await.unwrap(),
             ["spotify:track:a", "spotify:track:d"]
         );
+    }
+
+    #[tokio::test]
+    async fn completing_a_live_play_stores_the_full_track_length() {
+        let pool = memory_db().await;
+        migrate(&pool).await.unwrap();
+        sqlx::query("INSERT INTO profiles(id,name) VALUES ('default','Local')")
+            .execute(&pool)
+            .await
+            .unwrap();
+        let now = time::OffsetDateTime::now_utc();
+        let fmt = &time::format_description::well_known::Rfc3339;
+        let ended = now.format(fmt).unwrap();
+        let started = (now - time::Duration::seconds(30)).format(fmt).unwrap();
+        record_live_estimate(
+            &pool,
+            "default",
+            "spotify:track:abc",
+            "T",
+            &ended,
+            &started,
+            30_000,
+        )
+        .await
+        .unwrap();
+        complete_live_play(&pool, "default", "spotify:track:abc", 210_000)
+            .await
+            .unwrap();
+        complete_live_play(&pool, "default", "spotify:track:other", 999_000)
+            .await
+            .unwrap();
+        let played: i64 = sqlx::query_scalar("SELECT ms_played FROM streams")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(played, 210_000);
     }
 
     #[tokio::test]
