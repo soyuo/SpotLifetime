@@ -2711,6 +2711,14 @@ pub async fn migrate(pool: &SqlitePool) -> Result<(), sqlx::Error> {
             .execute(&mut *tx)
             .await?;
     }
+    if version < 12 {
+        sqlx::query("DELETE FROM analytics_rollup_state")
+            .execute(&mut *tx)
+            .await?;
+        sqlx::query("INSERT INTO schema_migrations(version) VALUES (12)")
+            .execute(&mut *tx)
+            .await?;
+    }
     tx.commit().await
 }
 
@@ -3655,7 +3663,7 @@ mod tests {
             .unwrap();
 
         assert_eq!(index_count, 1);
-        assert_eq!(version, 11);
+        assert_eq!(version, 12);
     }
 
     #[tokio::test]
