@@ -495,14 +495,15 @@ async fn get_top_tracks(
     end_exclusive: String,
     limit: Option<i64>,
 ) -> Result<Vec<database::RankedMedia>, String> {
-    database::top_tracks(
+    let rows = database::top_tracks(
         &database,
         &profile_id,
         &start_inclusive,
         &end_exclusive,
         limit.unwrap_or(10),
     )
-    .await
+    .await?;
+    database::with_images(&database, rows, "SELECT al.image_path FROM media_items m JOIN albums al ON al.id=m.album_id WHERE m.id=?").await
 }
 
 #[tauri::command]
@@ -552,14 +553,15 @@ async fn get_top_artists(
     end_exclusive: String,
     limit: Option<i64>,
 ) -> Result<Vec<database::RankedMedia>, String> {
-    database::top_artists(
+    let rows = database::top_artists(
         &database,
         &profile_id,
         &start_inclusive,
         &end_exclusive,
         limit.unwrap_or(10),
     )
-    .await
+    .await?;
+    database::with_images(&database, rows, "SELECT image_path FROM artists WHERE id=?").await
 }
 
 #[tauri::command]
@@ -570,14 +572,15 @@ async fn get_top_albums(
     end_exclusive: String,
     limit: Option<i64>,
 ) -> Result<Vec<database::RankedMedia>, String> {
-    database::top_albums(
+    let rows = database::top_albums(
         &database,
         &profile_id,
         &start_inclusive,
         &end_exclusive,
         limit.unwrap_or(10),
     )
-    .await
+    .await?;
+    database::with_images(&database, rows, "SELECT image_path FROM albums WHERE id=?").await
 }
 
 #[tauri::command]
