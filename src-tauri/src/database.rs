@@ -601,6 +601,7 @@ pub async fn record_live_estimate(
         sqlx::query("INSERT INTO streams(profile_id,media_id,ended_at,started_at,ms_played,platform,source,status,fingerprint) VALUES(?,?,?,?,?,'SPOTIFY_API','LIVE_TRACKER','ESTIMATED',?)")
             .bind(profile_id).bind(media_id).bind(ended_at).bind(started_at).bind(ms_played as i64).bind(fingerprint)
             .execute(&mut *tx).await.map_err(|e| e.to_string())?;
+        refresh_analytics_rollups_tx(&mut tx, profile_id).await?;
     }
     tx.commit().await.map_err(|e| e.to_string())
 }
@@ -617,8 +618,8 @@ pub async fn complete_live_play(
         .bind(spotify_uri)
         .execute(pool)
         .await
-        .map(|_| ())
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    rebuild_profile_statistics(pool, profile_id).await
 }
 
 pub async fn save_album_metadata(
@@ -1229,8 +1230,9 @@ pub async fn overview_data_status(
 ) -> Result<OverviewDataStatus, String> {
     ensure_analytics_rollups(pool, profile_id).await?;
     let row = sqlx::query_as::<_, (Option<String>, Option<String>, i64, i64, Option<String>)>(
-        "SELECT MIN(first_day),MAX(last_day),COALESCE(SUM(confirmed_records),0),COALESCE(SUM(estimated_records),0),(SELECT MAX(COALESCE(i.completed_at,i.started_at)) FROM imports i WHERE i.profile_id=?) FROM (SELECT MIN(day) AS first_day,MAX(day) AS last_day,SUM(plays) AS confirmed_records,0 AS estimated_records FROM analytics_day_totals WHERE profile_id=? UNION ALL SELECT MIN(s.ended_at),MAX(s.ended_at),0,COUNT(*) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status='ESTIMATED' AND m.media_type='MUSIC')",
+        "SELECT MIN(first_day),MAX(last_day),COALESCE(SUM(confirmed_records),0),COALESCE(SUM(estimated_records),0),(SELECT MAX(COALESCE(i.completed_at,i.started_at)) FROM imports i WHERE i.profile_id=?) FROM (SELECT MIN(day) AS first_day,MAX(day) AS last_day,SUM(plays)-(SELECT COUNT(*) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status='ESTIMATED' AND m.media_type='MUSIC') AS confirmed_records,0 AS estimated_records FROM analytics_day_totals WHERE profile_id=? UNION ALL SELECT MIN(s.ended_at),MAX(s.ended_at),0,COUNT(*) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status='ESTIMATED' AND m.media_type='MUSIC')",
     )
+    .bind(profile_id)
     .bind(profile_id)
     .bind(profile_id)
     .bind(profile_id)
@@ -1373,9 +1375,9 @@ pub async fn replay_summary(
         }
         _ => return Err("period must be lifetime, year, or month".into()),
     };
-    let row = sqlx::query_as::<_, (i64, i64, i64, i64)>("SELECT COALESCE(SUM(s.ms_played),0),COUNT(*),SUM(CASE WHEN s.skipped=1 THEN 1 ELSE 0 END),COUNT(DISTINCT m.id) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status='CONFIRMED' AND m.media_type='MUSIC' AND s.ended_at>=? AND s.ended_at<?")
+    let row = sqlx::query_as::<_, (i64, i64, i64, i64)>("SELECT COALESCE(SUM(s.ms_played),0),COUNT(*),SUM(CASE WHEN s.skipped=1 THEN 1 ELSE 0 END),COUNT(DISTINCT m.id) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status IN ('CONFIRMED','ESTIMATED') AND m.media_type='MUSIC' AND s.ended_at>=? AND s.ended_at<?")
         .bind(profile_id).bind(&start).bind(&end).fetch_one(pool).await.map_err(|e| e.to_string())?;
-    let top_track = sqlx::query_scalar::<_, String>("SELECT m.title FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status='CONFIRMED' AND m.media_type='MUSIC' AND s.ended_at>=? AND s.ended_at<? GROUP BY m.id ORDER BY SUM(s.ms_played) DESC,m.title LIMIT 1")
+    let top_track = sqlx::query_scalar::<_, String>("SELECT m.title FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status IN ('CONFIRMED','ESTIMATED') AND m.media_type='MUSIC' AND s.ended_at>=? AND s.ended_at<? GROUP BY m.id ORDER BY SUM(s.ms_played) DESC,m.title LIMIT 1")
         .bind(profile_id).bind(&start).bind(&end).fetch_optional(pool).await.map_err(|e| e.to_string())?;
     Ok(ReplaySummary {
         period: period.into(),
@@ -1544,7 +1546,7 @@ async fn advanced_analytics_from_month_rollups(
         0
     } else {
         sqlx::query_scalar::<_, i64>(
-            "SELECT COALESCE(SUM(s.ms_played),0) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status='CONFIRMED' AND m.media_type='MUSIC' AND s.ended_at>=? AND s.ended_at<?",
+            "SELECT COALESCE(SUM(s.ms_played),0) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status IN ('CONFIRMED','ESTIMATED') AND m.media_type='MUSIC' AND s.ended_at>=? AND s.ended_at<?",
         )
         .bind(profile_id)
         .bind(previous_start_inclusive)
@@ -1598,7 +1600,7 @@ async fn advanced_analytics_from_month_rollups(
     .await?;
     if !is_utc_month_boundary(previous_start) {
         let edge_rows = sqlx::query_as::<_, (i64, String, i64, i64)>(
-            "SELECT s.media_id,COALESCE(m.title,''),COUNT(*),SUM(s.ms_played) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status='CONFIRMED' AND m.media_type='MUSIC' AND s.ended_at>=? AND s.ended_at<? GROUP BY s.media_id,m.title",
+            "SELECT s.media_id,COALESCE(m.title,''),COUNT(*),SUM(s.ms_played) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status IN ('CONFIRMED','ESTIMATED') AND m.media_type='MUSIC' AND s.ended_at>=? AND s.ended_at<? GROUP BY s.media_id,m.title",
         )
         .bind(profile_id)
         .bind(previous_start_inclusive)
@@ -1732,7 +1734,7 @@ pub async fn advanced_analytics(
     let mut skipped = 0_i64;
 
     let mut rows = sqlx::query_as::<_, (i64, String, String, i64, i64, String, i64)>(
-        "SELECT s.media_id,COALESCE(strftime('%H',s.ended_at),'00'),COALESCE(strftime('%w',s.ended_at),'0'),s.ms_played,COALESCE(s.skipped,0),COALESCE(s.platform,'Unknown'),CASE WHEN s.ended_at>=? THEN 1 ELSE 0 END FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status='CONFIRMED' AND m.media_type='MUSIC' AND s.ended_at>=? AND s.ended_at<?",
+        "SELECT s.media_id,COALESCE(strftime('%H',s.ended_at),'00'),COALESCE(strftime('%w',s.ended_at),'0'),s.ms_played,COALESCE(s.skipped,0),COALESCE(s.platform,'Unknown'),CASE WHEN s.ended_at>=? THEN 1 ELSE 0 END FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status IN ('CONFIRMED','ESTIMATED') AND m.media_type='MUSIC' AND s.ended_at>=? AND s.ended_at<?",
     )
     .bind(start_inclusive)
     .bind(profile_id)
@@ -2084,22 +2086,22 @@ async fn refresh_analytics_rollups_tx(
         .execute(&mut **tx)
         .await
         .map_err(|error| error.to_string())?;
-    sqlx::query("INSERT INTO analytics_month_media(profile_id,month,media_id,plays,listening_ms) SELECT s.profile_id,substr(s.ended_at,1,7),s.media_id,COUNT(*),COALESCE(SUM(s.ms_played),0) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status='CONFIRMED' AND m.media_type='MUSIC' GROUP BY s.profile_id,substr(s.ended_at,1,7),s.media_id")
+    sqlx::query("INSERT INTO analytics_month_media(profile_id,month,media_id,plays,listening_ms) SELECT s.profile_id,substr(s.ended_at,1,7),s.media_id,COUNT(*),COALESCE(SUM(s.ms_played),0) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status IN ('CONFIRMED','ESTIMATED') AND m.media_type='MUSIC' GROUP BY s.profile_id,substr(s.ended_at,1,7),s.media_id")
         .bind(profile_id)
         .execute(&mut **tx)
         .await
         .map_err(|error| error.to_string())?;
-    sqlx::query("INSERT INTO analytics_month_patterns(profile_id,month,weekday,hour,platform,plays,listening_ms,skipped) SELECT s.profile_id,substr(s.ended_at,1,7),strftime('%w',s.ended_at),strftime('%H',s.ended_at),COALESCE(s.platform,'Unknown'),COUNT(*),COALESCE(SUM(s.ms_played),0),SUM(CASE WHEN s.skipped=1 THEN 1 ELSE 0 END) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status='CONFIRMED' AND m.media_type='MUSIC' GROUP BY s.profile_id,substr(s.ended_at,1,7),strftime('%w',s.ended_at),strftime('%H',s.ended_at),COALESCE(s.platform,'Unknown')")
+    sqlx::query("INSERT INTO analytics_month_patterns(profile_id,month,weekday,hour,platform,plays,listening_ms,skipped) SELECT s.profile_id,substr(s.ended_at,1,7),strftime('%w',s.ended_at),strftime('%H',s.ended_at),COALESCE(s.platform,'Unknown'),COUNT(*),COALESCE(SUM(s.ms_played),0),SUM(CASE WHEN s.skipped=1 THEN 1 ELSE 0 END) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status IN ('CONFIRMED','ESTIMATED') AND m.media_type='MUSIC' GROUP BY s.profile_id,substr(s.ended_at,1,7),strftime('%w',s.ended_at),strftime('%H',s.ended_at),COALESCE(s.platform,'Unknown')")
         .bind(profile_id)
         .execute(&mut **tx)
         .await
         .map_err(|error| error.to_string())?;
-    sqlx::query("INSERT INTO profile_media_stats(profile_id,media_id,plays,listening_ms,valid_30s,skipped,first_played,last_played,listening_days) SELECT s.profile_id,s.media_id,COUNT(*),COALESCE(SUM(s.ms_played),0),SUM(CASE WHEN s.ms_played>=30000 THEN 1 ELSE 0 END),SUM(CASE WHEN s.skipped=1 THEN 1 ELSE 0 END),MIN(s.ended_at),MAX(s.ended_at),COUNT(DISTINCT substr(s.ended_at,1,10)) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status='CONFIRMED' AND m.media_type='MUSIC' GROUP BY s.profile_id,s.media_id")
+    sqlx::query("INSERT INTO profile_media_stats(profile_id,media_id,plays,listening_ms,valid_30s,skipped,first_played,last_played,listening_days) SELECT s.profile_id,s.media_id,COUNT(*),COALESCE(SUM(s.ms_played),0),SUM(CASE WHEN s.ms_played>=30000 THEN 1 ELSE 0 END),SUM(CASE WHEN s.skipped=1 THEN 1 ELSE 0 END),MIN(s.ended_at),MAX(s.ended_at),COUNT(DISTINCT substr(s.ended_at,1,10)) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status IN ('CONFIRMED','ESTIMATED') AND m.media_type='MUSIC' GROUP BY s.profile_id,s.media_id")
         .bind(profile_id)
         .execute(&mut **tx)
         .await
         .map_err(|error| error.to_string())?;
-    sqlx::query("INSERT INTO analytics_day_totals(profile_id,day,plays,listening_ms) SELECT s.profile_id,substr(s.ended_at,1,10),COUNT(*),COALESCE(SUM(s.ms_played),0) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status='CONFIRMED' AND m.media_type='MUSIC' GROUP BY s.profile_id,substr(s.ended_at,1,10)")
+    sqlx::query("INSERT INTO analytics_day_totals(profile_id,day,plays,listening_ms) SELECT s.profile_id,substr(s.ended_at,1,10),COUNT(*),COALESCE(SUM(s.ms_played),0) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status IN ('CONFIRMED','ESTIMATED') AND m.media_type='MUSIC' GROUP BY s.profile_id,substr(s.ended_at,1,10)")
         .bind(profile_id)
         .execute(&mut **tx)
         .await
@@ -2440,7 +2442,7 @@ pub async fn top_artists(
             .map(|rows| rows.into_iter().map(|(media_id,title,plays,listening_ms)| RankedMedia{media_id,title,plays,listening_ms,image_url:None}).collect())
             .map_err(|error| error.to_string());
     }
-    sqlx::query_as::<_, (i64,String,i64,i64)>("SELECT a.id,a.name,COUNT(*),SUM(s.ms_played) FROM streams s JOIN media_items m ON m.id=s.media_id JOIN media_artists ma ON ma.media_id=m.id JOIN artists a ON a.id=ma.artist_id WHERE s.profile_id=? AND s.status='CONFIRMED' AND m.media_type='MUSIC' AND s.ended_at>=? AND s.ended_at<? GROUP BY a.id,a.name ORDER BY SUM(s.ms_played) DESC,COUNT(*) DESC,a.name COLLATE NOCASE,a.id LIMIT ?")
+    sqlx::query_as::<_, (i64,String,i64,i64)>("SELECT a.id,a.name,COUNT(*),SUM(s.ms_played) FROM streams s JOIN media_items m ON m.id=s.media_id JOIN media_artists ma ON ma.media_id=m.id JOIN artists a ON a.id=ma.artist_id WHERE s.profile_id=? AND s.status IN ('CONFIRMED','ESTIMATED') AND m.media_type='MUSIC' AND s.ended_at>=? AND s.ended_at<? GROUP BY a.id,a.name ORDER BY SUM(s.ms_played) DESC,COUNT(*) DESC,a.name COLLATE NOCASE,a.id LIMIT ?")
         .bind(profile_id).bind(start).bind(end).bind(limit.max(0)).fetch_all(pool).await.map(|rows| rows.into_iter().map(|(media_id,title,plays,listening_ms)| RankedMedia{media_id,title,plays,listening_ms,image_url:None}).collect()).map_err(|e|e.to_string())
 }
 
@@ -2461,7 +2463,7 @@ pub async fn top_albums(
             .map(|rows| rows.into_iter().map(|(media_id,title,plays,listening_ms)| RankedMedia{media_id,title,plays,listening_ms,image_url:None}).collect())
             .map_err(|error| error.to_string());
     }
-    sqlx::query_as::<_, (i64,String,i64,i64)>("SELECT a.id,a.name,COUNT(*),SUM(s.ms_played) FROM streams s JOIN media_items m ON m.id=s.media_id JOIN albums a ON a.id=m.album_id WHERE s.profile_id=? AND s.status='CONFIRMED' AND m.media_type='MUSIC' AND s.ended_at>=? AND s.ended_at<? GROUP BY a.id,a.name ORDER BY SUM(s.ms_played) DESC,COUNT(*) DESC,a.name COLLATE NOCASE,a.id LIMIT ?")
+    sqlx::query_as::<_, (i64,String,i64,i64)>("SELECT a.id,a.name,COUNT(*),SUM(s.ms_played) FROM streams s JOIN media_items m ON m.id=s.media_id JOIN albums a ON a.id=m.album_id WHERE s.profile_id=? AND s.status IN ('CONFIRMED','ESTIMATED') AND m.media_type='MUSIC' AND s.ended_at>=? AND s.ended_at<? GROUP BY a.id,a.name ORDER BY SUM(s.ms_played) DESC,COUNT(*) DESC,a.name COLLATE NOCASE,a.id LIMIT ?")
         .bind(profile_id).bind(start).bind(end).bind(limit.max(0)).fetch_all(pool).await.map(|rows| rows.into_iter().map(|(media_id,title,plays,listening_ms)| RankedMedia{media_id,title,plays,listening_ms,image_url:None}).collect()).map_err(|e|e.to_string())
 }
 
@@ -2473,7 +2475,7 @@ pub async fn top_tracks(
     limit: i64,
 ) -> Result<Vec<RankedMedia>, String> {
     sqlx::query_as::<_, (i64, String, i64, i64)>(
-        "SELECT m.id,m.title,COUNT(*),SUM(s.ms_played) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status='CONFIRMED' AND m.media_type='MUSIC' AND s.ended_at>=? AND s.ended_at<? GROUP BY m.id,m.title ORDER BY SUM(s.ms_played) DESC,COUNT(*) DESC,m.title COLLATE NOCASE,m.id LIMIT ?",
+        "SELECT m.id,m.title,COUNT(*),SUM(s.ms_played) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status IN ('CONFIRMED','ESTIMATED') AND m.media_type='MUSIC' AND s.ended_at>=? AND s.ended_at<? GROUP BY m.id,m.title ORDER BY SUM(s.ms_played) DESC,COUNT(*) DESC,m.title COLLATE NOCASE,m.id LIMIT ?",
     )
     .bind(profile_id)
     .bind(start_inclusive)
@@ -2493,7 +2495,7 @@ pub async fn listening_statistics(
     if minimum_valid_ms == 30_000 {
         ensure_analytics_rollups(pool, profile_id).await?;
         let row = sqlx::query_as::<_, (i64, i64, i64, i64, i64, i64)>(
-            "WITH profile_media AS MATERIALIZED (SELECT media_id FROM profile_media_stats WHERE profile_id=? UNION SELECT s.media_id FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status='ESTIMATED' AND m.media_type='MUSIC'), totals AS (SELECT COALESCE(SUM(listening_ms),0) AS total_ms,COALESCE(SUM(plays),0) AS total_records,COALESCE(SUM(valid_30s),0) AS valid_streams FROM profile_media_stats WHERE profile_id=?), estimated AS (SELECT COUNT(*) AS total_records,COALESCE(SUM(s.ms_played),0) AS total_ms,COALESCE(SUM(CASE WHEN s.ms_played>=? THEN 1 ELSE 0 END),0) AS valid_streams FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status='ESTIMATED' AND m.media_type='MUSIC'), unique_media AS (SELECT COUNT(DISTINCT pm.media_id) AS unique_tracks,COUNT(DISTINCT ma.artist_id) AS unique_artists,COUNT(DISTINCT m.album_id) AS unique_albums FROM profile_media pm JOIN media_items m ON m.id=pm.media_id LEFT JOIN media_artists ma ON ma.media_id=pm.media_id) SELECT totals.total_ms+estimated.total_ms,totals.total_records+estimated.total_records,totals.valid_streams+estimated.valid_streams,unique_media.unique_tracks,unique_media.unique_artists,unique_media.unique_albums FROM totals CROSS JOIN estimated CROSS JOIN unique_media",
+            "WITH profile_media AS MATERIALIZED (SELECT media_id FROM profile_media_stats WHERE profile_id=? UNION SELECT s.media_id FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id=? AND s.status='ESTIMATED' AND m.media_type='MUSIC'), totals AS (SELECT COALESCE(SUM(listening_ms),0) AS total_ms,COALESCE(SUM(plays),0) AS total_records,COALESCE(SUM(valid_30s),0) AS valid_streams FROM profile_media_stats WHERE profile_id=?), unique_media AS (SELECT COUNT(DISTINCT pm.media_id) AS unique_tracks,COUNT(DISTINCT ma.artist_id) AS unique_artists,COUNT(DISTINCT m.album_id) AS unique_albums FROM profile_media pm JOIN media_items m ON m.id=pm.media_id LEFT JOIN media_artists ma ON ma.media_id=pm.media_id) SELECT totals.total_ms,totals.total_records,totals.valid_streams,unique_media.unique_tracks,unique_media.unique_artists,unique_media.unique_albums FROM totals CROSS JOIN unique_media",
         )
         .bind(profile_id)
         .bind(profile_id)
@@ -2978,7 +2980,7 @@ mod tests {
             advanced_analytics(&pool, "p", "2024-01-01T00:00:00Z", "2025-01-01T00:00:00Z")
                 .await
                 .unwrap();
-        assert_eq!(analytics.total_ms, 60_000);
+        assert_eq!(analytics.total_ms, 90_000);
         assert_eq!(analytics.previous_period_ms, 30_000);
         let trend = analytics.track_rank_trends.first().unwrap();
         assert_eq!(trend.title, "Track A");
@@ -3135,7 +3137,7 @@ mod tests {
                 .fetch_one(&pool)
                 .await
                 .unwrap();
-        let expected: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id='p' AND s.status='CONFIRMED' AND m.media_type='MUSIC'")
+        let expected: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM streams s JOIN media_items m ON m.id=s.media_id WHERE s.profile_id='p' AND s.status IN ('CONFIRMED','ESTIMATED') AND m.media_type='MUSIC'")
             .fetch_one(&pool)
             .await
             .unwrap();
@@ -4004,7 +4006,7 @@ mod tests {
             Some("2024-01-03T03:04:00Z")
         );
         assert_eq!((status.confirmed_records, status.estimated_records), (1, 1));
-        assert_eq!(status.listening_days, 1);
+        assert_eq!(status.listening_days, 2);
         assert_eq!(
             status.last_imported.as_deref(),
             Some("2099-02-01T00:00:00Z")
@@ -4020,8 +4022,8 @@ mod tests {
             overview_daily_activity(&pool, "p", "2024-01-01T00:00:00Z", "2024-01-04T00:00:00Z")
                 .await
                 .unwrap();
-        assert_eq!(activity.listening_days, 1);
-        assert_eq!(activity.days.len(), 1);
+        assert_eq!(activity.listening_days, 2);
+        assert_eq!(activity.days.len(), 2);
         assert_eq!(activity.days[0].period, "2024-01-02");
         assert_eq!(
             (activity.days[0].plays, activity.days[0].listening_ms),
@@ -4035,10 +4037,10 @@ mod tests {
             overview_daily_activity(&pool, "p", "2024-01-01T00:00:00Z", "2024-01-05T00:00:00Z")
                 .await
                 .unwrap();
-        assert_eq!(refreshed.listening_days, 2);
-        assert_eq!(refreshed.days.len(), 2);
-        assert_eq!(refreshed.days[1].period, "2024-01-04");
-        assert_eq!(refreshed.days[1].listening_ms, 180_000);
+        assert_eq!(refreshed.listening_days, 3);
+        assert_eq!(refreshed.days.len(), 3);
+        assert_eq!(refreshed.days[2].period, "2024-01-04");
+        assert_eq!(refreshed.days[2].listening_ms, 180_000);
         let all_time_artists = top_artists(
             &pool,
             "p",
