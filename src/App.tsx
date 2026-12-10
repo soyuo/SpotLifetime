@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
@@ -29,6 +29,8 @@ function App() {
   const [spotifyBusy, setSpotifyBusy] = useState(false);
   const [trackingEnabled, setTrackingEnabled] = useState(() => localStorage.getItem("spotify-live-tracking") === "true");
   const [spotifyPlayback, setSpotifyPlayback] = useState<{ state: string; isPlaying: boolean; title: string | null; artist: string | null; imageUrl: string | null; progressMs: number | null; durationMs: number | null } | null>(null);
+  const playbackSampledAt = useRef(0);
+  const [, setClockTick] = useState(0);
   const [taskId, setTaskId] = useState<string | null>(null);
   const [progress, setProgress] = useState(0);
   const [theme, setTheme] = useState<AppearanceTheme>(() => {
@@ -189,6 +191,7 @@ function App() {
   async function checkSpotifyPlayback() {
     try {
       const playback = await invoke<{ state: string; isPlaying: boolean; title: string | null; artist: string | null; imageUrl: string | null; progressMs: number | null; durationMs: number | null } | null>("get_spotify_playback", { clientId: spotifyClientId.trim(), profileId: localStorage.getItem("active-profile-id") ?? "default" });
+      playbackSampledAt.current = Date.now();
       setSpotifyPlayback(playback);
       setStatus(playback ? (playback.isPlaying ? "Spotify is playing." : "Spotify is paused.") : "No active Spotify playback.");
     } catch (error) {
@@ -204,7 +207,8 @@ function App() {
       let delay = 120_000;
       try {
         const playback = await invoke<{ state: string; isPlaying: boolean; title: string | null; artist: string | null; imageUrl: string | null; progressMs: number | null; durationMs: number | null } | null>("get_spotify_playback", { clientId: spotifyClientId.trim(), profileId: localStorage.getItem("active-profile-id") ?? "default" });
-        setSpotifyPlayback(playback);
+        playbackSampledAt.current = Date.now();
+      setSpotifyPlayback(playback);
         const remaining = (playback?.durationMs ?? 0) - (playback?.progressMs ?? 0);
         delay = playback?.isPlaying ? Math.min(2_000, Math.max(1_500, remaining + 500)) : 120_000;
       } catch (error) {
@@ -259,9 +263,15 @@ function App() {
     } catch (error) { setStatus(String(error)); setStep(2); }
   }
 
+  useEffect(() => {
+    if (!spotifyPlayback?.isPlaying) return;
+    const timer = window.setInterval(() => setClockTick(tick => tick + 1), 1000);
+    return () => window.clearInterval(timer);
+  }, [spotifyPlayback?.isPlaying]);
+  const livePlaybackProgress = spotifyPlayback?.progressMs != null && spotifyPlayback.durationMs ? [Math.min(spotifyPlayback.durationMs, spotifyPlayback.progressMs + (spotifyPlayback.isPlaying ? Date.now() - playbackSampledAt.current : 0)), spotifyPlayback.durationMs] as [number, number] : null;
   const trackerState = !trackingEnabled ? "DISABLED" : /rate limited/i.test(status) ? "RATE_LIMITED" : /reconnect|not connected/i.test(status) ? "DISCONNECTED" : /network|failed to fetch|timed out/i.test(status) ? "OFFLINE" : spotifyPlayback?.state ?? "IDLE";
 
-  if (showLibrary) return <LanguageContext.Provider value={languageContext}><SpotifyContext.Provider value={{ clientId: spotifyClientId, setClientId: (value) => { setSpotifyClientId(value); persistSetting("spotify-client-id", value); }, trackingEnabled, setTrackingEnabled: (value) => { setTrackingEnabled(value); persistSetting("spotify-live-tracking", String(value)); }, busy: spotifyBusy, message: status, connect: connectSpotify, disconnect: disconnectSpotify, request: checkSpotifyPlayback }}><PreferencesContext.Provider value={{ timeFormat: timeFormat === "12h" ? "12h" : "24h", listeningUnit: timeUnit === "hours" || timeUnit === "days" ? timeUnit : "minutes", setPreference: (key, value) => { if (key === "time-format") setTimeFormat(value); else setTimeUnit(value); persistSetting(key, value); } }}><Library trackerState={trackerState} nowPlayingProgress={spotifyPlayback?.progressMs != null && spotifyPlayback.durationMs ? [spotifyPlayback.progressMs, spotifyPlayback.durationMs] : null} nowPlayingImage={spotifyPlayback?.imageUrl} nowPlaying={spotifyPlayback ? [spotifyPlayback.title, spotifyPlayback.artist].filter(Boolean).join(" — ") : ""} openSettingsSignal={openSettingsSignal} theme={theme} appearanceOptions={appearanceOptions} onAppearanceChange={changeAppearanceOptions} onThemeChange={(next) => { setTheme(next); persistSetting("theme", next); }} /></PreferencesContext.Provider></SpotifyContext.Provider></LanguageContext.Provider>;
+  if (showLibrary) return <LanguageContext.Provider value={languageContext}><SpotifyContext.Provider value={{ clientId: spotifyClientId, setClientId: (value) => { setSpotifyClientId(value); persistSetting("spotify-client-id", value); }, trackingEnabled, setTrackingEnabled: (value) => { setTrackingEnabled(value); persistSetting("spotify-live-tracking", String(value)); }, busy: spotifyBusy, message: status, connect: connectSpotify, disconnect: disconnectSpotify, request: checkSpotifyPlayback }}><PreferencesContext.Provider value={{ timeFormat: timeFormat === "12h" ? "12h" : "24h", listeningUnit: timeUnit === "hours" || timeUnit === "days" ? timeUnit : "minutes", setPreference: (key, value) => { if (key === "time-format") setTimeFormat(value); else setTimeUnit(value); persistSetting(key, value); } }}><Library trackerState={trackerState} nowPlayingProgress={livePlaybackProgress} nowPlayingImage={spotifyPlayback?.imageUrl} nowPlaying={spotifyPlayback ? [spotifyPlayback.title, spotifyPlayback.artist].filter(Boolean).join(" — ") : ""} openSettingsSignal={openSettingsSignal} theme={theme} appearanceOptions={appearanceOptions} onAppearanceChange={changeAppearanceOptions} onThemeChange={(next) => { setTheme(next); persistSetting("theme", next); }} /></PreferencesContext.Provider></SpotifyContext.Provider></LanguageContext.Provider>;
 
   return (
     <LanguageContext.Provider value={languageContext}>
