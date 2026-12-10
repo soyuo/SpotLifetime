@@ -192,7 +192,7 @@ pub fn restore(database_path: &Path, bytes: &[u8]) -> Result<String, String> {
             )
         })
         .map_err(|e| e.to_string())?;
-    if !(2..=11).contains(&version) {
+    if !(2..=12).contains(&version) {
         return Err("Backup database schema is not supported by this app".into());
     }
     let _: crate::database::AppSettings =
