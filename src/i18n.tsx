@@ -514,6 +514,15 @@ Object.assign(korean, {
   "Blue": "파란색",
   "Purple": "보라색",
   "Orange": "주황색",
+  "Lifetime listening": "전체 감상 시간",
+  "Today": "오늘",
+  "Live tracking active": "실시간 추적 중",
+  "Live tracking paused": "실시간 추적 일시정지",
+  "Open Dashboard": "대시보드 열기",
+  "Pause Tracking": "추적 일시정지",
+  "Start Tracking": "추적 시작",
+  "Import Data": "데이터 가져오기",
+  "Quit SpotLifetime": "SpotLifetime 종료",
 });
 
 export function useI18n() {

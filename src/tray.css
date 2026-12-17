@@ -1,0 +1,20 @@
+html.tray-root,
+html.tray-root body,
+html.tray-root #root { background: transparent; overflow: hidden; }
+.tray-panel { box-sizing: border-box; width: 320px; margin: 24px; padding: 8px; display: flex; flex-direction: column; background: var(--app-surface); border: 1px solid var(--app-border); border-radius: 12px; box-shadow: 0 16px 48px #00000099; color: var(--app-text); font: 14px/normal Inter, system-ui, sans-serif; user-select: none; }
+.tray-header { display: flex; align-items: center; gap: 10px; padding: 12px 14px; }
+.tray-header .brand-logo { width: 20px; height: 20px; }
+.tray-header strong { font-size: 14px; font-weight: 800; }
+.tray-stats { display: flex; gap: 10px; padding: 4px 14px 12px; }
+.tray-stats div { flex: 1 0 0; min-width: 1px; display: flex; flex-direction: column; gap: 2px; padding: 12px; background: var(--app-raised); border-radius: 8px; white-space: nowrap; }
+.tray-stats span { font-size: 11px; color: var(--app-muted); }
+.tray-stats strong { font-size: 16px; font-weight: 800; }
+.tray-stats .tray-accent { color: var(--app-accent); }
+.tray-live { display: flex; align-items: center; gap: 8px; margin: 0; padding: 6px 14px 10px; font-size: 13px; color: var(--app-muted); }
+.tray-dot { width: 8px; height: 8px; background: var(--app-muted); mask: center / contain no-repeat; -webkit-mask: center / contain no-repeat; }
+.tray-live[data-active="true"] .tray-dot { background: var(--app-accent); }
+.tray-group { display: flex; flex-direction: column; padding-top: 6px; border-top: 1px solid var(--app-border); }
+.tray-group button { display: flex; align-items: center; gap: 12px; height: 40px; padding: 0 14px; border: 0; border-radius: 6px; background: transparent; color: var(--app-text); font: inherit; text-align: left; cursor: pointer; }
+.tray-group button:hover, .tray-group button:focus-visible { background: var(--app-raised); }
+.tray-icon { width: 16px; height: 16px; background: currentColor; mask: center / contain no-repeat; -webkit-mask: center / contain no-repeat; }
+.tray-group .tray-quit { color: #f15e6c; }

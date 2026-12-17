@@ -1686,6 +1686,7 @@ pub fn run() {
                         | tauri_plugin_window_state::StateFlags::POSITION
                         | tauri_plugin_window_state::StateFlags::MAXIMIZED,
                 )
+                .with_denylist(&["tray"])
                 .build(),
         )
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
@@ -1712,6 +1713,7 @@ pub fn run() {
             let settings = tauri::async_runtime::block_on(database::read_app_settings(&database))?;
             desktop::set_close_to_tray(settings.close_to_tray);
             desktop::install_tray(app)?;
+            desktop::create_tray_window(app)?;
             if std::env::args().any(|argument| argument == "--autostart") {
                 if let Some(window) = app.get_webview_window("main") {
                     window.hide()?;
@@ -1757,6 +1759,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             desktop_runtime,
             quit_app,
+            desktop::tray_action,
             desktop::get_desktop_settings,
             desktop::set_launch_on_startup,
             import_history_file,
@@ -1814,6 +1817,9 @@ pub fn run() {
             export_profile_configured
         ])
         .on_window_event(|window, event| {
+            if let tauri::WindowEvent::Focused(false) = event {
+                desktop::on_tray_blur(window);
+            }
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 if desktop::close_to_tray() {
                     api.prevent_close();
