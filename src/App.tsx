@@ -134,10 +134,20 @@ function App() {
     window.addEventListener("keydown", onShortcut);
     return () => window.removeEventListener("keydown", onShortcut);
   }, []);
-  const finishOnboarding = () => { persistSetting("onboarding-complete", "true"); setShowLibrary(true); };
-  const persistSetting = (key: string, value: string) => {
+  const finishOnboarding = async () => {
+    const saved = await persistSetting("onboarding-complete", "true");
+    if (saved) setShowLibrary(true);
+  };
+  const persistSetting = async (key: string, value: string): Promise<boolean> => {
     localStorage.setItem(key === "theme" ? "appearance" : key, value);
-    if (isTauri()) void invoke("set_app_setting", { key, value }).catch(error => setStatus(String(error)));
+    if (!isTauri()) return true;
+    try {
+      await invoke("set_app_setting", { key, value });
+      return true;
+    } catch (error) {
+      setStatus(String(error));
+      return false;
+    }
   };
   const changeLanguage = (next: AppLanguage) => {
     setLanguage(next);
